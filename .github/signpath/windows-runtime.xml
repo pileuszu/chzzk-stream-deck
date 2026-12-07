@@ -1,0 +1,15 @@
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" required="true" />
+  </parameters>
+  <zip-file>
+    <pe-file-set product-name="CHZZK Stream Deck" product-version="${version}">
+      <include path="CHZZK Stream Deck.exe" />
+      <include path="resources/a1-output/build/Release/a1-ndi-sender.exe" />
+      <include path="resources/a1-output/build-obs/Release/a1-local-source.dll" />
+      <for-each>
+        <authenticode-sign />
+      </for-each>
+    </pe-file-set>
+  </zip-file>
+</artifact-configuration>

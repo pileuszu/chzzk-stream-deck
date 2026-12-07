@@ -365,6 +365,15 @@ In development mode:
 - Verify API calls in Network tab
 - Server logs can be viewed in Electron console
 
+## Code signing policy
+
+SignPath Foundation 심사를 통과한 Windows 릴리스에는 다음 게시자 정보를 표시합니다.
+
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+- 코드 커밋, 리뷰와 릴리스 서명 승인 담당은 저장소 소유자 [pileuszu](https://github.com/pileuszu)입니다.
+- 채팅을 연결하면 CHZZK 서비스에 연결합니다. NDI 송신을 시작하면 선택한 영상·오디오를 NDI로 전송합니다. OBS 로컬 캡처와 채팅 오버레이는 사용자 PC에서 동작합니다. [서명 빌드 및 게시 절차](docs/RELEASES.md#windows-배포-서명-설정)
+
 ## License
 
 MIT License

@@ -10,7 +10,10 @@
     "build": "electron-builder --publish=never",
     "build:win": "cross-env CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --win --publish never",
     "build:win:portable": "cross-env CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --win portable --x64 --publish never",
-    "build:release": "node scripts/release-artifacts.js --check-version && npm run test:ci && npm run test:registration && npm run build:native && npm run build:win:portable -- --config.directories.output=dist/release && node scripts/release-artifacts.js",
+    "build:release:prepare": "node scripts/release-artifacts.js --check-version && npm run test:ci && npm run test:registration && npm run build:native",
+    "build:release": "npm run build:release:prepare && npm run build:win:portable -- --config.directories.output=dist/release && node scripts/release-artifacts.js",
+    "build:release:unpacked": "cross-env CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --config scripts/windows-signing.cjs --win dir --x64 --publish=never",
+    "build:release:portable": "npm run build:win:portable -- --prepackaged dist/release/win-unpacked --config.directories.output=dist/release",
     "test:ci": "node --test test/*.test.js test/*.test.mjs",
     "dist": "electron-builder --publish=never",
     "chat-test": "node src/chat-client.js",
@@ -28,7 +31,8 @@
     "test:registration": "python test/obs-registration-test.py",
     "test:chat-overlay": "electron test/smoke-chat-overlay.cjs",
     "check": "node scripts/check.js",
-    "build:mac": "electron-builder --mac --arm64 --publish=never"
+    "build:mac": "electron-builder --mac --arm64 --publish=never",
+    "build:mac:signed": "npm run build:mac -- --config.forceCodeSigning=true --config.directories.output=dist/mac-signed && codesign --verify --deep --strict 'dist/mac-signed/mac-arm64/CHZZK Stream Deck.app' && xcrun stapler validate 'dist/mac-signed/mac-arm64/CHZZK Stream Deck.app'"
   },
   "keywords": [
     "obs",

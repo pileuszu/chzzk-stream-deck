@@ -6,10 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing version tag to build and publish (for example v3.0.1)'
+        description: 'Existing unpublished version tag that includes the signing workflow'
         required: true
         type: string
-        default: v3.0.1
 
 permissions:
   contents: read
@@ -20,10 +19,111 @@ concurrency:
 
 jobs:
   build:
-    uses: ./.github/workflows/build.yml
-    with:
-      ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
-      release_tag: ${{ inputs.tag || github.ref_name }}
+    runs-on: windows-2022
+    timeout-minutes: 150
+    environment: windows-signing
+    permissions:
+      contents: read
+      actions: read
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      RUNTIME_SIGNING_FILES: |
+        dist/release/win-unpacked/CHZZK Stream Deck.exe
+        dist/release/win-unpacked/resources/a1-output/build/Release/a1-ndi-sender.exe
+        dist/release/win-unpacked/resources/a1-output/build-obs/Release/a1-local-source.dll
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Check release version
+        id: version
+        run: |
+          if ($env:GITHUB_REF -cne "refs/tags/$env:RELEASE_TAG") {
+            throw 'Run this workflow from the release tag so SignPath can verify the build origin.'
+          }
+          $release = node scripts/release-artifacts.js --check-version | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'Invalid release version' }
+          "version=$($release.version)" >> $env:GITHUB_OUTPUT
+          "windows-version=$($release.version.Split('-')[0]).0" >> $env:GITHUB_OUTPUT
+          "filename=$($release.filename)" >> $env:GITHUB_OUTPUT
+      - run: npm ci
+      - run: npm run build:release:prepare
+      - run: npm run build:release:unpacked
+      - name: Upload unsigned app and native binaries
+        id: runtime
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-signing-runtime
+          path: ${{ env.RUNTIME_SIGNING_FILES }}
+          if-no-files-found: error
+          retention-days: 1
+      - name: Sign app and native binaries with SignPath
+        uses: SignPath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: windows-runtime
+          github-artifact-id: ${{ steps.runtime.outputs.artifact-id }}
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: dist/signpath/runtime
+          parameters: |
+            version: ${{ toJSON(steps.version.outputs.windows-version) }}
+      - name: Build the portable EXE using the signed application
+        run: |
+          $root = (Resolve-Path -LiteralPath dist/release/win-unpacked).Path
+          foreach ($file in $env:RUNTIME_SIGNING_FILES.Trim() -split '\r?\n') {
+            $destination = (Resolve-Path -LiteralPath $file).Path
+            $relative = [IO.Path]::GetRelativePath($root, $destination)
+            Copy-Item -LiteralPath (Join-Path dist/signpath/runtime $relative) -Destination $destination -Force
+          }
+          npm run build:release:portable
+      - name: Upload the unsigned portable EXE
+        id: portable
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-signing-portable
+          path: dist/release/${{ steps.version.outputs.filename }}
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+      - name: Sign portable EXE with SignPath
+        uses: SignPath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: windows-portable
+          github-artifact-id: ${{ steps.portable.outputs.artifact-id }}
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: dist/signpath/portable
+          parameters: |
+            version: ${{ toJSON(steps.version.outputs.version) }}
+      - name: Verify signatures and generate the release checksum
+        env:
+          PORTABLE_FILENAME: ${{ steps.version.outputs.filename }}
+        run: |
+          Copy-Item -LiteralPath (Join-Path dist/signpath/portable $env:PORTABLE_FILENAME) -Destination dist/release -Force
+          node scripts/release-artifacts.js --verify-signatures
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-package
+          path: |
+            dist/release/${{ steps.version.outputs.filename }}
+            dist/release/SHA256SUMS.txt
+            dist/release/RELEASE-NOTES.md
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
   publish:
     needs: build
     runs-on: ubuntu-latest
