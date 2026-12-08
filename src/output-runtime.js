@@ -10,7 +10,7 @@ function syncRuntime(source, destination) {
         const to = path.join(destination, item.name);
         if (item.isDirectory()) syncRuntime(from, to);
         else if (item.isFile()) {
-            if (['sender.ini', 'local-capture.ini'].includes(item.name) && fs.existsSync(to)) continue;
+            if (['sender.ini', 'local-capture.ini', 'camera-capture.ini'].includes(item.name) && fs.existsSync(to)) continue;
             const content = fs.readFileSync(from);
             if (!fs.existsSync(to) || !content.equals(fs.readFileSync(to))) fs.writeFileSync(to, content);
         }

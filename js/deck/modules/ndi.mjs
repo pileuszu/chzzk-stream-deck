@@ -83,7 +83,7 @@ export class NdiDeckModule extends OutputDeckModule {
     }
     canPerformOutput(action, state) {
         if (!state.ndi?.built) return false;
-        if (action === 'start-ndi') return !state.ndi.processRunning && !state.local?.running;
+        if (action === 'start-ndi') return !state.ndi.processRunning && !state.local?.running && !state.camera?.processRunning;
         if (action === 'stop-ndi') return Boolean(state.ndi.processRunning);
         return false;
     }
@@ -96,6 +96,7 @@ export class NdiDeckModule extends OutputDeckModule {
         return ndi?.built ? '대기' : '빌드 필요';
     }
     note(state) {
+        if (state?.camera?.processRunning) return '가상 카메라를 중지한 뒤 NDI 송신을 시작하세요.';
         if (state?.local?.running) return 'OBS 전달을 중지한 뒤 NDI 송신을 시작하세요.';
         const source = state?.ndi?.source || state?.ndi?.config?.name || 'A1 Desktop Sync';
         return 'NDI 수신 앱에서 ' + source + ' 소스를 선택하세요.';

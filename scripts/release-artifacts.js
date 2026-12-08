@@ -23,6 +23,7 @@ function prepareArtifacts(root, output = path.join(root, 'dist/release'), tag = 
     const packaged = JSON.parse(fs.readFileSync(path.join(app, 'package.json'), 'utf8'));
     if (packaged.version !== release.version) throw new Error('Packaged application version does not match');
     for (const file of ['build/Release/a1-ndi-sender.exe', 'build-obs/Release/a1-local-source.dll',
+        'build-obs/Release/a1-camera-host.exe', 'build-obs/Release/chzzk-camera.dll', 'Install-Camera.ps1',
         'src/aligned_capture.hpp', 'CMakeLists.txt', 'obs-plugin/COPYING', 'tools/setup_obs_local.py',
         'tools/relink_obs_local.py', 'tools/deck-local-control.lua']) {
         if (!fs.existsSync(path.join(native, file))) throw new Error(`Required native runtime file missing: ${file}`);
@@ -30,7 +31,7 @@ function prepareArtifacts(root, output = path.join(root, 'dist/release'), tag = 
     for (const file of ['.local-backups', '.data', 'native', 'test-results']) {
         if (fs.existsSync(path.join(app, file))) throw new Error(`Private/build directory in packaged app: ${file}`);
     }
-    for (const file of ['logs', 'local-capture.ini', 'local-capture.ini.bak', 'build-obs-deps']) {
+    for (const file of ['logs', 'local-capture.ini', 'local-capture.ini.bak', 'camera-capture.ini', 'build-obs-deps']) {
         if (fs.existsSync(path.join(native, file))) throw new Error(`Personal/generated data in packaged runtime: ${file}`);
     }
     const defaults = fs.readFileSync(path.join(root, 'native/a1-output/sender.example.ini'));
@@ -40,10 +41,10 @@ function prepareArtifacts(root, output = path.join(root, 'dist/release'), tag = 
     fs.writeFileSync(path.join(output, 'RELEASE-NOTES.md'), `# CHZZK Stream Deck ${release.tag}\n\n` +
         `Windows x64 포터블 앱입니다. **${release.filename}**을 다운로드해 실행하세요.\n\n` +
         `- 로컬 캡처, NDI 송신, CHZZK 채팅을 한 앱에서 관리합니다.\n` +
-        `- 모니터와 Windows 오디오 장치를 선택할 수 있으며 OBS 로컬 플러그인이 포함돼 있습니다.\n` +
+        `- 가상 카메라는 선택한 모니터 영상을 출력하며 NDI에서는 Windows 오디오 장치를 선택할 수 있습니다.\n` +
         `- 앱 실행만으로 캡처·방송·녹화를 시작하지 않습니다.\n\n` +
         `NDI 송신에는 NDI 6 런타임을 별도로 설치해야 합니다. ` +
-        `로컬 캡처는 OBS Studio 32.0.1 x64 기준입니다. 현재 OBS 장면에 소스를 자동 추가하며 연결 실패 시 설정을 유지하고 다시 시도할 수 있습니다.\n\n` +
+        `가상 카메라는 CHZZK Buffered Camera로 표시됩니다. Discord에서 공유 오디오를 별도로 선택하세요.\n\n` +
         `설정은 사용자 AppData에 보관합니다. 개인 설정·녹화·백업은 배포 파일에 포함하지 않습니다. ` +
         `OBS 플러그인의 대응 소스·빌드 스크립트·라이선스는 앱에 함께 포함됩니다.\n`);
     return { ...release, executable, checksum };

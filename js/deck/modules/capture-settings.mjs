@@ -11,7 +11,7 @@ export class CaptureSettings {
     constructor(form, prefix, modes = []) {
         this.form = form;
         const field = key => document.getElementById(prefix + '-' + key);
-        this.fields = Object.fromEntries(Object.entries(controls).map(([key, id]) => [key, field(id)]));
+        this.fields = Object.fromEntries(Object.entries(controls).filter(([, id]) => field(id)).map(([key, id]) => [key, field(id)]));
         this.resolution = field('resolution');
         this.customSize = field('custom-size');
         this.videoSettings = field('video-settings');
@@ -28,15 +28,15 @@ export class CaptureSettings {
         const values = Object.fromEntries(Object.entries(this.fields).map(([key, field]) =>
             [key, field.value === '' ? NaN : Number(field.value)]));
         values.monitor -= 1;
-        values.audio_device = this.audioDevice.value;
+        if (this.audioDevice) values.audio_device = this.audioDevice.value;
         if (this.modes.length) values.output_mode = this.mode;
         return values;
     }
 
     #snapshotValues(snapshot) {
-        const values = Object.fromEntries(Object.entries(defaults).map(([key, fallback]) =>
+        const values = Object.fromEntries(Object.entries(defaults).filter(([key]) => this.fields[key]).map(([key, fallback]) =>
             [key, Number(snapshot.config?.[key] ?? fallback)]));
-        values.audio_device = snapshot.config?.audio_device ?? 'legacy_a1';
+        if (this.audioDevice) values.audio_device = snapshot.config?.audio_device ?? 'legacy_a1';
         if (this.modes.length) values.output_mode = snapshot.config?.output_mode === 'audio_only' ? 'audio_only' : 'audio_video';
         return values;
     }
@@ -73,6 +73,7 @@ export class CaptureSettings {
     }
 
     selectDevice(select, value, label) {
+        if (!select) return;
         if (value && ![...select.options].some(option => option.value === value))
             select.add(new Option(label + ' · 연결 확인 필요', value));
         select.value = value;
@@ -83,11 +84,13 @@ export class CaptureSettings {
         this.devices = devices;
         const monitor = this.fields.monitor;
         const selectedMonitor = monitor.value || '1';
-        const selectedAudio = this.audioDevice.value || 'legacy_a1';
+        const selectedAudio = this.audioDevice?.value || 'legacy_a1';
         const monitors = devices?.monitors ?? Array.from({ length: 16 }, (_, index) => ({ index, label: '' }));
         monitor.replaceChildren(...monitors.filter(display => display.index < 16).map(display =>
             new Option(display.label ? `화면 ${display.index + 1} · ${display.label} (${display.width}×${display.height})` :
                 '화면 ' + (display.index + 1), display.index + 1)));
+        this.selectDevice(monitor, selectedMonitor, '화면 ' + selectedMonitor);
+        if (!this.audioDevice) return;
         this.audioDevice.replaceChildren(
             new Option('기본 재생 장치 · 시스템 소리', 'default_output'),
             new Option('Voicemeeter A1 · 기존 방식', 'legacy_a1')
@@ -134,11 +137,13 @@ export class CaptureSettings {
         this.fields.width.disabled = videoDisabled || !custom;
         this.fields.height.disabled = videoDisabled || !custom;
         this.modes.forEach(input => { input.disabled = !editable; });
-        this.audioDevice.disabled = !editable;
+        if (this.audioDevice) this.audioDevice.disabled = !editable;
         const buffer = this.fields.buffer_ms;
         const offset = this.fields.audio_offset_ms;
-        buffer.disabled = offset.disabled = !editable;
+        buffer.disabled = !editable;
         buffer.min = audioOnly ? '0' : '200';
+        if (!offset) return;
+        offset.disabled = !editable;
         const limit = Math.max(0, Number(buffer.value) - (audioOnly ? 0 : 100));
         offset.min = String(-limit);
         offset.max = String(limit);

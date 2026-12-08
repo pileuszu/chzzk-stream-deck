@@ -12,13 +12,15 @@ function stageNative(context) {
         .filter(file => fs.existsSync(path.join(source, file)))
         .sort((a, b) => fs.statSync(path.join(source, b)).mtimeMs - fs.statSync(path.join(source, a)).mtimeMs)[0];
     const plugin = 'build-obs/Release/a1-local-source.dll';
-    if (!exe || !fs.existsSync(path.join(source, plugin))) {
+    const cameraFiles = ['a1-camera-host.exe', 'chzzk-camera.dll'];
+    const cameraFolder = 'build-obs/Release';
+    if (!exe || !fs.existsSync(path.join(source, plugin)) || cameraFiles.some(file => !fs.existsSync(path.join(source, cameraFolder, file)))) {
         throw new Error('Build both native modules before packaging: npm run build:native');
     }
     // Fixed child of the repository; never remove the user's runtime/configuration directory.
     fs.rmSync(target, { recursive: true, force: true });
     fs.mkdirSync(target, { recursive: true });
-    const folders = new Set(['src', 'tests', 'obs-plugin', 'third_party', 'tools']);
+    const folders = new Set(['src', 'tests', 'obs-plugin', 'camera', 'third_party', 'tools']);
     for (const item of fs.readdirSync(source, { withFileTypes: true })) {
         if (folders.has(item.name) || (item.isFile() && /\.(md|ps1|bat|cmd)$/.test(item.name)) || item.name === 'CMakeLists.txt') {
             fs.cpSync(path.join(source, item.name), path.join(target, item.name), {
@@ -28,7 +30,7 @@ function stageNative(context) {
     }
     // Never package a developer's customized sender.ini.
     fs.copyFileSync(path.join(source, 'sender.example.ini'), path.join(target, 'sender.ini'));
-    for (const [from, to] of [[exe, 'build/Release/a1-ndi-sender.exe'], [plugin, plugin]]) {
+    for (const [from, to] of [[exe, 'build/Release/a1-ndi-sender.exe'], [plugin, plugin], ...cameraFiles.map(file => [path.join(cameraFolder, file), path.join(cameraFolder, file)])]) {
         fs.mkdirSync(path.dirname(path.join(target, to)), { recursive: true });
         fs.copyFileSync(path.join(source, from), path.join(target, to));
     }

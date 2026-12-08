@@ -14,7 +14,7 @@ export class DeckController {
         this.screenBed = document.querySelector('.screen-bed');
         this.grid = document.getElementById('key-grid');
         this.outputs = null;
-        this.currentOutput = 'obs';
+        this.currentOutput = 'camera';
         this.view = 'home';
         this.returnModule = 'capture';
         this.returnSlot = 0;
@@ -278,10 +278,10 @@ export class DeckController {
     }
 
     run(id) {
-        const module = this.registry.get(migrateModuleId(id));
-        if (id === 'obs' || id === 'ndi') {
+        const module = this.registry.get(id === 'camera' ? 'capture' : migrateModuleId(id));
+        if (id === 'obs' || id === 'camera' || id === 'ndi') {
             if (this.view !== 'capture') module?.activate(this.context);
-            return module?.select(this.context, id);
+            return module?.select(this.context, id === 'obs' ? 'camera' : id);
         }
         return module?.activate(this.context);
     }

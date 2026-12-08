@@ -1,5 +1,5 @@
 import { DeckModule } from '../core/module.mjs';
-import { ObsDeckModule } from './obs.mjs';
+import { CameraDeckModule } from './camera.mjs';
 import { NdiDeckModule } from './ndi.mjs';
 
 const panel = {
@@ -7,7 +7,7 @@ const panel = {
     html: `<section id="capture-panel" class="module-screen capture-panel" data-deck-view="capture" aria-label="캡처와 송출" hidden>
         <div class="capture-destinations">
             <div class="capture-destination-picker" role="group" aria-label="출력 방식">
-                <button type="button" data-capture-output="obs" aria-controls="local-capture-panel" aria-pressed="true">OBS 로컬</button>
+                <button type="button" data-capture-output="camera" aria-controls="camera-capture-panel" aria-pressed="true">가상 카메라</button>
                 <button type="button" data-capture-output="ndi" aria-controls="output-panel" aria-pressed="false">NDI 송신</button>
             </div>
             <span id="capture-active-output" role="status"></span>
@@ -20,9 +20,9 @@ const panel = {
 export class CaptureDeckModule extends DeckModule {
     constructor() {
         super({ id: 'capture', label: '캡처·송출', icon: 'obs', accent: '#8df2bd', tint: '#244537',
-            description: '화면과 오디오를 선택해 로컬 OBS 또는 NDI로 보냅니다.', panel });
-        this.destinations = new Map([['obs', new ObsDeckModule()], ['ndi', new NdiDeckModule()]]);
-        this.selected = 'obs';
+            description: '가상 카메라로 화면을 내보내거나 NDI로 송신합니다.', panel });
+        this.destinations = new Map([['camera', new CameraDeckModule()], ['ndi', new NdiDeckModule()]]);
+        this.selected = 'camera';
     }
     bind(context) {
         const element = document.getElementById(panel.id);
@@ -56,14 +56,14 @@ export class CaptureDeckModule extends DeckModule {
         if (!context.outputs?.devices) return context.outputs?.refreshDevices();
     }
     onLeave(context) { this.destinations.get(this.selected).onLeave(context); }
-    getState({ deck }) { return { active: Boolean(deck.outputs?.local?.running || deck.outputs?.ndi?.running) }; }
+    getState({ deck }) { return { active: Boolean(deck.outputs?.camera?.running || deck.outputs?.ndi?.running) }; }
     refresh(context) {
         for (const destination of this.destinations.values()) destination.refresh(context);
         this.deviceButton.disabled = !context.outputs?.api?.devices || context.outputs.deviceRefreshPending ||
             context.deck.outputs?.supported === false;
-        const { local, ndi } = context.deck.outputs || {};
+        const { camera, ndi } = context.deck.outputs || {};
         document.getElementById('capture-active-output').textContent =
-            local?.running ? 'OBS 전달 중' : ndi?.running ? 'NDI 송신 중' : '';
+            camera?.running ? '가상 카메라 공급 중' : ndi?.running ? 'NDI 송신 중' : '';
     }
     dispose() {
         for (const destination of this.destinations.values()) destination.dispose();

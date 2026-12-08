@@ -20,6 +20,7 @@ function fixture(t) {
     write(output + 'CHZZK-Stream-Deck-3.0.0-win-x64-portable.exe', 'portable fixture');
     write(output + 'win-unpacked/resources/app/package.json', JSON.stringify({ version: '3.0.0' }));
     for (const file of ['build/Release/a1-ndi-sender.exe', 'build-obs/Release/a1-local-source.dll',
+        'build-obs/Release/a1-camera-host.exe', 'build-obs/Release/chzzk-camera.dll', 'Install-Camera.ps1',
         'src/aligned_capture.hpp', 'CMakeLists.txt', 'obs-plugin/COPYING', 'tools/setup_obs_local.py',
         'tools/relink_obs_local.py', 'tools/deck-local-control.lua']) write(native + file);
     write('native/a1-output/sender.example.ini', 'fps=30\n');

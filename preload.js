@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld('outputModules', {
     devices: () => ipcRenderer.invoke('output-modules:devices'),
     action: action => ipcRenderer.invoke('output-modules:action', action),
     configure: payload => ipcRenderer.invoke('output-modules:configure', payload),
+    configureCamera: payload => ipcRenderer.invoke('output-modules:configureCamera', payload),
     configureNdi: payload => ipcRenderer.invoke('output-modules:configureNdi', payload)
 });
 

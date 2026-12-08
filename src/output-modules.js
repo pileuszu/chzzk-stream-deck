@@ -5,8 +5,9 @@ const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const runFile = promisify(execFile);
 const localCapture = require('./local-capture');
+const { CameraOutput } = require('./camera-output');
 const obsControl = require('./obs-control');
-const ACTIONS = new Set(['start-ndi', 'stop-ndi', 'open-obs', 'open-folder', 'start-local', 'stop-local', 'setup-local', 'open-obs-setup']);
+const ACTIONS = new Set(['start-camera', 'stop-camera', 'start-ndi', 'stop-ndi', 'open-obs', 'open-folder', 'start-local', 'stop-local', 'setup-local', 'open-obs-setup']);
 
 function readJson(file) {
     try { return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); }
@@ -59,6 +60,7 @@ class OutputModules {
         platform = process.platform, execute = runFile, processes = listProcesses, openPath,
         obsExecutable = 'C:\\Program Files\\obs-studio\\bin\\64bit\\obs64.exe', control = obsControl.request }) {
         this.root = root;
+        this.camera = new CameraOutput(this, programData, readStatus, readJson);
         this.platform = platform;
         this.execute = execute;
         this.processes = processes;
@@ -126,7 +128,7 @@ class OutputModules {
         const draft = this.configSnapshot(editFile);
         const installed = fs.existsSync(this.plugin), registered = Boolean(source);
         return {
-            supported: true, busy: this.busy || Boolean(this.closing), processError, root: this.root,
+            supported: true, busy: this.busy || Boolean(this.closing), processError, root: this.root, camera: this.camera.state(names),
             ndi: { ...ndi, processRunning: ndiProcess, built: Boolean(this.executable()),
                 revision: localCapture.snapshot(path.join(this.root, 'sender.ini')).revision,
                 config: readConfig(path.join(this.root, 'sender.ini')) },
@@ -164,6 +166,10 @@ class OutputModules {
         this.busy = true;
         try {
             const state = await this.status();
+            if (action.endsWith('-camera')) {
+                if (state.processError) throw new Error(state.processError);
+                return await this.camera.command(action, state);
+            }
             if (action === 'setup-local') return await this.setupLocal(state);
             if (action === 'open-obs-setup') {
                 if (state.processError) throw new Error(state.processError);
@@ -183,7 +189,7 @@ class OutputModules {
             if (state.processError) throw new Error(state.processError);
             const exe = this.executable();
             if (action === 'start-ndi') {
-                if (state.local.running) throw new Error('로컬 캡처 모듈의 캡처 중지를 먼저 눌러 주세요.');
+                if (state.camera.processRunning || state.local.running) throw new Error('로컬 캡처 모듈의 캡처 중지를 먼저 눌러 주세요.');
                 if (state.ndi.processRunning) return { message: 'NDI 송신기가 이미 실행 중입니다.' };
                 if (!exe) throw new Error('아직 빌드되지 않았습니다. 저장소에서 npm run build:ndi를 실행해 주세요.');
                 await this.runScript('Start-Sender.ps1');
@@ -326,6 +332,16 @@ class OutputModules {
         throw new Error('새 전송 모드의 상태 갱신이 지연되고 있습니다.');
     }
 
+    async configureCamera(payload) {
+        if (this.platform !== 'win32' || this.closing || this.busy) throw new Error('가상 카메라를 지금 설정할 수 없습니다.');
+        this.busy = true;
+        try {
+            const state = await this.readState();
+            if (state.processError) throw new Error(state.processError);
+            return await this.camera.save(payload, state);
+        } finally { this.busy = false; }
+    }
+
     async configure(payload) {
         if (this.platform !== 'win32') throw new Error('로컬 캡처는 Windows에서 사용할 수 있습니다.');
         if (this.closing) throw new Error('앱을 종료하는 중입니다.');
@@ -374,6 +390,9 @@ class OutputModules {
                 const state = await this.readState();
                 if (state.processError) throw new Error(state.processError);
                 const errors = [];
+                if (state.camera.processRunning) {
+                    try { await this.camera.stop(); } catch (error) { errors.push(error.message); }
+                }
                 if (state.local.processRunning && (state.local.running || (state.local.controlAvailable && state.local.captureRequested))) {
                     try { await this.controlLocal('stop-local', state); } catch (error) { errors.push('로컬 캡처: ' + error.message); }
                 }
@@ -398,10 +417,10 @@ class OutputModules {
         }
     }
 
-    runScript(file) {
+    runScript(file, args = [], timeout = 20000) {
         // No shell or renderer-supplied command, path or arguments.
         return this.execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-            '-File', path.join(this.root, file)], { cwd: this.root, windowsHide: true, timeout: 20000, maxBuffer: 1024 * 1024 });
+            '-File', path.join(this.root, file), ...args], { cwd: this.root, windowsHide: true, timeout, maxBuffer: 1024 * 1024 });
     }
 }
 

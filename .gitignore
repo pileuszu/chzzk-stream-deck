@@ -15,3 +15,6 @@ build/
 .idea/
 coverage/
 *.bak
+
+# User-specific virtual camera settings
+/native/a1-output/camera-capture.ini

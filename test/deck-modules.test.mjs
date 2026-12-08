@@ -40,30 +40,29 @@ test('a subclass supplies state and lifecycle while the base owns activation/err
 test('output modules share guards and dispatch only their own permitted actions', () => {
     const registry = createModuleRegistry();
     const { destinations } = registry.get('capture');
-    const obs = destinations.get('obs'), ndi = destinations.get('ndi');
+    const camera = destinations.get('camera'), ndi = destinations.get('ndi');
     const calls = [];
-    const context = { deck: { outputs: { supported: true, local: { installed: true, registered: true, running: true }, ndi: { built: true, processRunning: false } } }, outputs: { busy: false, action: action => calls.push(action) } };
+    const state = { supported: true, camera: { built: true, running: true, processRunning: true },
+        ndi: { built: true, processRunning: false } };
+    const context = { deck: { outputs: state }, outputs: { busy: false, action: action => calls.push(action) } };
     ndi.performAction('start-ndi', context);
-    ndi.performAction('open-obs', context);
-    obs.performAction('start-ndi', context);
+    camera.performAction('start-ndi', context);
     assert.deepEqual(calls, []);
-    obs.performAction('open-obs', context);
-    assert.deepEqual(calls, ['open-obs']);
-    context.deck.outputs.local.running = false;
+    camera.performAction('stop-camera', context);
+    state.camera.running = state.camera.processRunning = false;
     ndi.performAction('start-ndi', context);
-    assert.deepEqual(calls, ['open-obs', 'start-ndi']);
+    assert.deepEqual(calls, ['stop-camera', 'start-ndi']);
     context.outputs.busy = true;
-    ndi.performAction('start-ndi', context); obs.performAction('open-folder', context);
+    camera.performAction('start-camera', context);
     assert.equal(calls.length, 2);
     context.outputs.busy = false;
-    context.deck.outputs.ndi.processRunning = true;
-    obs.performAction('open-obs', context); ndi.performAction('start-ndi', context);
+    state.ndi.processRunning = true;
+    camera.performAction('start-camera', context);
     ndi.performAction('stop-ndi', context);
-    assert.deepEqual(calls, ['open-obs', 'start-ndi', 'stop-ndi']);
-    context.deck.outputs.processError = 'failed';
-    ndi.performAction('stop-ndi', context); assert.equal(calls.length, 3);
-    context.deck.outputs.supported = false;
-    ndi.performAction('open-folder', context); assert.equal(calls.length, 3);
+    assert.deepEqual(calls, ['stop-camera', 'start-ndi', 'stop-ndi']);
+    state.processError = 'failed';
+    ndi.performAction('stop-ndi', context);
+    assert.equal(calls.length, 3);
 });
 
 test('navigation activation respects first/last page and editing mode', () => {

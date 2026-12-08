@@ -55,6 +55,7 @@ class OutputModuleCards {
     }
     action(action) { return this.request('action', action); }
     configure(payload) { return this.request('configure', payload); }
+    configureCamera(payload) { return this.request('configureCamera', payload); }
     configureNdi(payload) { return this.request('configureNdi', payload); }
     async request(method, payload) {
         if (this.busy || !this.api) return;

@@ -15,6 +15,7 @@ require('../src/output-modules').OutputModules.prototype.shutdown = async functi
 // UI tests observe fixtures, never the user's live OBS processes or source configuration.
 require('../src/output-modules').OutputModules.prototype.readState = async function () {
     return {supported:true,busy:false,processError:'',root:'fixture',ndi:{built:true,processRunning:false,config:{}},
+        camera:{installed:true,built:true,processRunning:false,running:false,revision:'camera-fixture',config:{width:'1920',height:'1080',fps:'30',monitor:'0',buffer_ms:'200'}},
         local:{installed:true,registered:true,processRunning:false,running:false,healthy:false,controlAvailable:false,
             revision:'fixture',configPath:'fixture/local-capture.ini',config:{width:'1920',height:'1080',fps:'30',monitor:'0',buffer_ms:'500',audio_offset_ms:'0'},
             setup:{built:true,obsInstalled:true,initialized:true,available:true}}};
@@ -24,7 +25,10 @@ app.on('browser-window-created', (_event, window) => {
     window.webContents.on('console-message', (_event, level, message) => { if (level === 3) failures.push(message); });
     window.webContents.once('did-finish-load', async () => {
         try {
-            const evaluate = script => window.webContents.executeJavaScript(script);
+            const evaluate = async script => {
+                try { return await window.webContents.executeJavaScript(script); }
+                catch (error) { throw new Error(error.message + "\n" + failures.join("\n"), { cause: error }); }
+            };
             const capture = async name => {
                 await delay(200);
                 fs.writeFileSync(path.join(results, name + '.png'), (await window.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG());
@@ -114,7 +118,7 @@ app.on('browser-window-created', (_event, window) => {
                     footerRemoved: !document.querySelector('.device-footer, .deck-utility-line'),
                     editBeforePin: document.getElementById('edit-deck').nextElementSibling.id === 'pin-window',
                     sourceLocked: document.querySelector('[data-output-action="start-ndi"]').disabled,
-                    obsEnabled: !document.querySelector('[data-local-action="open-obs"]').disabled };
+                    obsEnabled: !document.getElementById('camera-toggle').disabled };
             })()`);
             assert.equal(initial.modules.length, 13);
             assert.equal(initial.physicalSlots, 15);
@@ -127,6 +131,18 @@ app.on('browser-window-created', (_event, window) => {
             assert.equal(initial.editBeforePin, true);
             if (initial.status.local.running) { assert.equal(initial.sourceLocked, true); assert.equal(initial.obsEnabled, true); }
             await checkScreen('home');
+            if (process.env.DECK_TEST_CAMERA_ONLY) {
+                await evaluate("window.deck.run('camera')");
+                await checkScreen('capture');
+                assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('#camera-form input, #camera-form select'), field => field.id)"),
+                    ['camera-resolution', 'camera-fps', 'camera-width', 'camera-height', 'camera-monitor', 'camera-buffer']);
+                assert.equal(await evaluate("document.querySelector('#camera-toggle').textContent"), '카메라 시작');
+                await evaluate("window.deck.run('ndi')");
+                assert.equal(await evaluate("document.querySelector('#camera-capture-panel').hidden"), true);
+                console.log('CAMERA_PANEL_OK');
+                await require('../main').getLifecycle().requestQuit();
+                return;
+            }
             const geometry = await evaluate(`(() => {
                 const keys = [...document.querySelectorAll('.deck-key')];
                 const rects = keys.map(key => key.getBoundingClientRect());
@@ -312,14 +328,14 @@ app.on('browser-window-created', (_event, window) => {
             // Opening modules must never invoke capture/start/stop actions.
             await evaluate(`window.deckTestAction = window.outputModuleCards.action; window.deckTestInvoked = false; window.outputModuleCards.action = () => { window.deckTestInvoked = true; }; document.querySelector('[data-module="capture"]').click(); document.querySelector('[data-capture-output="ndi"]').click()`);
             await checkScreen('capture');
-            assert.equal(await evaluate(`!document.querySelector('#output-panel [data-output-module="ndi"]').hidden && document.getElementById('local-capture-panel').hidden`), true);
+            assert.equal(await evaluate(`!document.querySelector('#output-panel [data-output-module="ndi"]').hidden && document.getElementById('camera-capture-panel').hidden`), true);
             assert.equal(await evaluate('window.deckTestInvoked'), false);
             await capture('deck-ndi-panel');
             await evaluate(`document.getElementById('back-to-deck').click()`);
             assert.equal((await checkScreen('home')).focusModule, 'capture');
-            await evaluate(`document.querySelector('[data-module="capture"]').click(); document.querySelector('[data-capture-output="obs"]').click()`);
+            await evaluate(`document.querySelector('[data-module="capture"]').click(); document.querySelector('[data-capture-output="camera"]').click()`);
             await checkScreen('capture');
-            assert.equal(await evaluate(`document.getElementById('capture-offset').offsetParent !== null`), true);
+            assert.equal(await evaluate(`document.getElementById('camera-buffer').offsetParent !== null && !document.getElementById('camera-audio-device')`), true);
             assert.equal(await evaluate('window.deckTestInvoked'), false);
             await capture('deck-audio-panel');
             window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
@@ -343,29 +359,6 @@ app.on('browser-window-created', (_event, window) => {
             await evaluate(`window.app.uiManager.closeSettings(); window.outputModuleCards.action = window.deckTestAction; void 0`);
             assert.equal((await checkScreen('home')).focusModule, 'chat');
 
-            const localControls = await evaluate("(async () => {\n" +
-                "const service = window.outputModuleCards, module = window.deck.registry.get('capture').destinations.get('obs');\n" +
-                "const originalAction = service.action, originalConfigure = service.configure, originalState = service.state;\n" +
-                "clearTimeout(service.timer);\n" +
-                "const local = { ...originalState.local, controlAvailable: true, running: true, captureRequested: true, revision: 'fixture-a' };\n" +
-                "service.state = { ...originalState, local }; service.render(); window.deck.run('obs');\n" +
-                "const calls = []; service.action = async action => { calls.push(action); return true; };\n" +
-                "service.configure = async payload => { calls.push(payload); local.config = Object.fromEntries(Object.entries(payload.values).map(([k,v]) => [k,String(v)])); local.revision = 'fixture-' + calls.length; service.render(); return true; };\n" +
-                "const fps = document.getElementById('capture-fps'); fps.value = fps.value === '30' ? '60' : '30'; fps.dispatchEvent(new Event('change', { bubbles: true })); const draft = fps.value;\n" +
-                "service.render(); window.deck.goHome(); window.deck.run('obs'); const preserved = fps.value === draft && document.getElementById('capture-draft-state').textContent === '미저장 변경';\n" +
-                "await module.save(window.deck.context, false); const savedOnly = calls[0].apply === false && calls[0].values.fps === Number(draft);\n" +
-                "await module.save(window.deck.context, true); const applied = calls[1].apply === true;\n" +
-                "const offset = document.getElementById('capture-offset'); offset.value = '9999'; offset.dispatchEvent(new Event('input', { bubbles: true }));\n" +
-                "const invalidResult = await module.save(window.deck.context, true); const invalidRevealed = invalidResult === false && offset.offsetParent !== null && calls.length === 2;\n" +
-                "document.getElementById('capture-reload').click(); await module.toggle(window.deck.context, 'stop-local'); const stopped = calls.at(-1) === 'stop-local';\n" +
-                "local.running = false; local.captureRequested = false; service.render(); fps.value = fps.value === '30' ? '60' : '30'; fps.dispatchEvent(new Event('change', { bubbles: true })); await module.toggle(window.deck.context, 'start-local');\n" +
-                "const savedBeforeStart = calls.at(-2).apply === false && calls.at(-1) === 'start-local';\n" +
-                "service.busy = true; service.render(); const busyLocked = document.getElementById('capture-toggle').disabled && document.getElementById('capture-save').disabled && fps.disabled; service.busy = false;\n" +
-                "service.action = originalAction; service.configure = originalConfigure; service.state = originalState; service.render(); window.deck.goHome(); service.timer = setTimeout(() => service.refresh(), 3000);\n" +
-                "return { preserved, savedOnly, applied, invalidRevealed, stopped, savedBeforeStart, busyLocked };\n" +
-                "})()");
-            assert.ok(Object.values(localControls).every(Boolean), JSON.stringify(localControls));
-
             const pinBefore = window.isAlwaysOnTop();
             const pin = await evaluate(`(async () => { await window.deck.windowAction('toggle-pin'); return window.deck.windowState.pinned; })()`);
             assert.equal(pin, !pinBefore, JSON.stringify({pinBefore,pin,nativePinned:window.isAlwaysOnTop(),feedback:await evaluate('document.getElementById("screen-feedback").textContent')}));
@@ -377,64 +370,16 @@ app.on('browser-window-created', (_event, window) => {
             await capture('deck-dashboard');
             window.setSize(600, 420); await delay(180);
             await checkScreen('home'); const compactKeyDesign = await checkKeyDesign(); await capture('deck-compact');
-            for (const module of ['obs', 'ndi', 'chat']) {
+            for (const module of ['camera', 'ndi', 'chat']) {
                 await evaluate(`window.deck.run('${module}')`);
                 await checkScreen(module === 'chat' ? 'chat' : 'capture');
             }
             await capture('deck-compact-chat');
 
 
-            // First-launch guidance is visible in the same compact panel; buttons dispatch only the expected action.
-            await evaluate(`(() => {
-                const service=window.outputModuleCards;
-                clearTimeout(service.timer); window.workflowOriginal={state:service.state,action:service.action};
-                service.action=async action=>{window.workflowActions.push(action);return true;};
-                window.workflowActions=[]; window.workflowBase=structuredClone(service.state);
-            })()`);
-            const localFixture = async patch => evaluate(`(() => {
-                const service=window.outputModuleCards,module=window.deck.registry.get('capture').destinations.get('obs');
-                service.state={...window.workflowBase,local:{...window.workflowBase.local,...${JSON.stringify(patch)}}};
-                service.render(); window.deck.run('obs');
-                module.info.close();
-            })()`);
-            const workflowScreen=()=>evaluate(`(() => {
-                const p=document.getElementById('local-capture-panel'),body=p.querySelector('.panel-body');
-                return {stage:p.dataset.stage,label:document.getElementById('capture-toggle').textContent,
-                    disabled:document.getElementById('capture-toggle').disabled,
-                    next:document.getElementById('capture-next-title').textContent,
-                    step:p.querySelector('[aria-current=step]').dataset.captureStep,
-                    overflow:body.scrollHeight>body.clientHeight+1,
-                    footer:p.querySelector('.panel-footer').getBoundingClientRect().bottom};
-            })()`);
-            await localFixture({installed:false,registered:false,setup:{built:false,obsInstalled:true,initialized:true,available:false}});
-            assert.equal((await workflowScreen()).label,'빌드 방법 보기');
-            await evaluate("document.getElementById('capture-toggle').click()");
-            assert.equal(await evaluate("document.getElementById('capture-help').matches(':popover-open')"),true);
-            assert.deepEqual(await evaluate('window.workflowActions'),[]);
-            await localFixture({installed:false,registered:false});
-            let firstRun=await workflowScreen();
-            assert.equal(firstRun.stage,'setup');assert.equal(firstRun.label,'OBS 연결 준비');assert.equal(firstRun.disabled,false);
-            assert.equal(firstRun.overflow,false);assert.ok(firstRun.footer<=420);
-            await capture('local-first-setup');
-            await evaluate("document.getElementById('capture-toggle').click()");
-            assert.deepEqual(await evaluate('window.workflowActions'),['setup-local']);
-            await localFixture({}); await capture('local-ready');
-            assert.equal((await workflowScreen()).label,'OBS 열고 연결');
-            await evaluate("document.getElementById('capture-toggle').click()");
-            assert.deepEqual(await evaluate('window.workflowActions'),['setup-local','start-local']);
-            await localFixture({processRunning:true,controlAvailable:false});
-            assert.equal((await workflowScreen()).label,'연결 다시 시도');
-            await localFixture({processRunning:true,controlAvailable:true,running:true,healthy:true,sample_rate:48000,audio_peak:.12});
-            const delivering=await workflowScreen();assert.equal(delivering.step,'2');assert.match(delivering.next,/방송을 시작/);
-            assert.equal(delivering.overflow,false);await capture('local-delivering');
-            await localFixture({processRunning:true,controlAvailable:true,running:true,healthy:true,streaming:true});
-            assert.match((await workflowScreen()).next,/방송 중/);await capture('local-broadcasting');
-            await evaluate(`window.outputModuleCards.state=window.workflowOriginal.state;window.outputModuleCards.action=window.workflowOriginal.action;window.outputModuleCards.render();window.deck.goHome();`);
-            console.log('LOCAL_WORKFLOW_OK: fresh clone, preparation, start action, reconnect, delivery and broadcast states.');
-
             // Every module exposes its main controls and results without tabs.
             const panelFit = [];
-            for (const module of ['obs', 'ndi', 'chat']) {
+            for (const module of ['camera', 'ndi', 'chat']) {
                 await evaluate(`window.deck.run('${module}')`);
                 const dimensions = await evaluate(`(() => {
                     const page = document.querySelector('[data-deck-view]:not([hidden])');
