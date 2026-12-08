@@ -54,10 +54,10 @@ else {
         });
         lifecycle.register('화면·오디오 모듈', () => outputModules.shutdown());
         lifecycle.register('채팅 모듈', () => server.stopChat());
-        for (const kind of ['status', 'action', 'configure', 'configureNdi']) {
+        for (const kind of ['status', 'devices', 'action', 'configure', 'configureNdi']) {
             ipcMain.handle('output-modules:' + kind, async (event, payload) => {
                 if (!isTrustedSender(event, mainWindow, server.baseUrl)) throw new Error('출력 모듈은 데스크톱 대시보드에서만 제어할 수 있습니다.');
-                if (kind !== 'status' && lifecycle.quitting) return { ok: false, error: '앱을 종료하는 중입니다.' };
+                if (!['status', 'devices'].includes(kind) && lifecycle.quitting) return { ok: false, error: '앱을 종료하는 중입니다.' };
                 try { return { ok: true, data: await outputModules[kind](payload) }; }
                 catch (error) { return { ok: false, error: error.message }; }
             });

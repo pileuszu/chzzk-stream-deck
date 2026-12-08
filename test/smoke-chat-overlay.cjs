@@ -123,8 +123,20 @@ app.whenReady().then(async () => {
         await evaluate('document.getElementById("save-chat-settings").click()');
         await wait(themeIs('maplestory'),live);
 
+        // A channel is required to connect, but a display-only save is still allowed.
+        await set('channel-id', ' ');
+        await evaluate('document.getElementById("chat-connect").click()');
+        assert.equal(await evaluate('window.app.chatModule.isActive'), false);
+        await set('alignment', 'center');
+        await evaluate('document.getElementById("save-chat-settings").click()');
+        await wait('window.app.settingsManager.getModuleSettings("chat").alignment === "center" && !window.app.chatBusy');
+
         // Disconnect/reconnect the chat module without changing the selected theme.
         await set('channel-id','https://chzzk.naver.com/live/'+'a'.repeat(32));
+        await evaluate('document.getElementById("save-chat-settings").click()');
+        await wait('window.app.settingsManager.getModuleSettings("chat").channelId === "a".repeat(32) && !window.app.chatBusy');
+        assert.equal(await evaluate('document.getElementById("chat-draft-state").dataset.dirty'), 'false');
+        assert.equal(await evaluate('document.getElementById("chat-connect").textContent'), '연결');
         await evaluate('document.getElementById("chat-connect").click()');
         await wait('window.app.chatModule.isActive && !window.app.chatBusy');
         await evaluate('document.getElementById("chat-connect").click()');

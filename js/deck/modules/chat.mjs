@@ -4,8 +4,6 @@ import { ChatPreview } from './chat-preview.mjs';
 import { CHAT_THEMES } from '../../chat/themes.mjs';
 import { InfoPopovers } from '../core/info-popovers.mjs';
 
-const FIELDS = { theme: 'theme-select', channelId: 'channel-id', maxMessages: 'max-messages', alignment: 'alignment', fadeTime: 'fade-time', maxNicknameLength: 'max-nickname-length', fontSize: 'font-size', opacity: 'opacity' };
-
 export class ChatDeckModule extends DeckModule {
     constructor() { super({ id: 'chat', label: 'CHZZK 채팅', icon: 'chat', accent: '#c3a5ff', tint: '#3a2c51', eyebrow: 'CHAT MODULE', description: '채팅 연결과 표시 설정을 미리보기와 함께 관리합니다.', panel }); }
     getState({ app }) { return { active: app.chatModule.isActive }; }
@@ -38,30 +36,37 @@ export class ChatDeckModule extends DeckModule {
     }
     validateChannel() {
         const input = document.getElementById('chat-channel-id');
-        try { window.StreamDeckConfig.normalizeChannelId(input.value); input.setCustomValidity(''); }
-        catch (error) { input.setCustomValidity(error.message); }
-    }
-    isDirty({ app }) {
-        const settings = app.settingsManager.getModuleSettings(this.id);
-        return document.getElementById('chat-fade-mask').checked !== Boolean(settings.fadeMask) ||
-            Object.entries(FIELDS).some(([key, id]) => document.getElementById('chat-' + id).value !== String(settings[key] ?? ''));
+        try {
+            const id = window.StreamDeckConfig.normalizeChannelId(input.value);
+            input.setCustomValidity('');
+            return id;
+        } catch (error) {
+            input.setCustomValidity(error.message);
+            return '';
+        }
     }
     async connect(context) {
         const { app } = context;
         if (app.chatBusy) return;
         if (!app.chatModule.isActive) {
-            const input = document.getElementById('chat-channel-id');
-            input.setCustomValidity(input.value ? '' : '연결할 CHZZK 채널 ID를 입력해 주세요.');
+            const channel = this.validateChannel();
             if (!document.getElementById('chat-settings-form').reportValidity()) return;
-            app.chatBusy = true; context.deck.update();
-            try { await app.settingsManager.saveModalSettings(this.id); }
-            finally { app.chatBusy = false; context.deck.update(); }
+            if (!channel) {
+                document.getElementById('chat-channel-id').focus();
+                context.deck.notify('연결할 CHZZK 채널 ID를 입력해 주세요.', true);
+                return;
+            }
+            if (app.settingsManager.hasChatChanges()) {
+                app.chatBusy = true; context.deck.update();
+                try { await app.settingsManager.saveModalSettings(this.id); }
+                finally { app.chatBusy = false; context.deck.update(); }
+            }
         }
         await app.toggleChat(); this.refresh(context);
     }
     refresh(context) {
         const { app } = context;
-        const dirty = this.isDirty(context);
+        const dirty = app.settingsManager.hasChatChanges();
         const button = document.getElementById('chat-connect');
         button.disabled = app.chatBusy;
         button.textContent = app.chatModule.isActive ? '연결 해제' : dirty ? '저장 후 연결' : '연결';

@@ -11,12 +11,12 @@ export class DeckModule {
     }
 
     // Shared lifecycle; modules own their panel template and event bindings.
-    mount(context) {
+    mount(context, host = context.deck.screenBed) {
         if (this.listeners) return;
         if (this.panel && !document.getElementById(this.panel.id)) {
             const template = document.createElement('template');
             template.innerHTML = this.panel.html; // Bundled developer-authored template only.
-            context.deck.screenBed.append(template.content.cloneNode(true));
+            host.append(template.content.cloneNode(true));
         }
         this.listeners = new AbortController();
         this.bind(context);

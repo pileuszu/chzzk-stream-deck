@@ -8,7 +8,9 @@ export class OutputDeckModule extends DeckModule {
     onEnter(context) { context.deck.currentOutput = this.id;  }
     bind(context) {
         const element = document.getElementById(this.panel.id);
-        const whenActive = handler => event => { if (context.deck.view === this.id) return handler(event); };
+        const whenActive = handler => event => {
+            if (context.deck.currentOutput === this.id && !element.closest('[data-deck-view]').hidden) return handler(event);
+        };
         element.querySelectorAll('[data-output-action]').forEach(button => this.listen(button, 'click', whenActive(() => this.performAction(button.dataset.outputAction, context)), context));
     }
     canPerform(action, context) {
@@ -18,6 +20,19 @@ export class OutputDeckModule extends DeckModule {
         return !state.processError && this.canPerformOutput(action, state);
     }
     canPerformOutput(_action, _state) { return false; }
+    availability(context) {
+        const state = context.deck.outputs;
+        const error = state?.processError || context.outputs?.statusError;
+        if (error) return { label: '확인 필요', title: '연결 상태를 확인하지 못했습니다', detail: error, retry: true };
+        if (state?.supported === false) {
+            return { label: 'Windows에서만 지원', title: 'Windows x64에서 사용할 수 있습니다', detail: '로컬 캡처와 NDI 송신은 Windows용 앱에서 실행하세요.' };
+        }
+        if (state) return null;
+        if (!window.outputModules) {
+            return { label: '데스크톱 앱 필요', title: 'Windows용 데스크톱 앱을 열어주세요', detail: 'Windows 포터블 앱을 열거나 Windows에서 npm run app을 실행하세요.' };
+        }
+        return { label: '확인 중', title: '출력 모듈 상태를 확인하고 있습니다', detail: '잠시 후 다시 확인해 주세요.', retry: true };
+    }
     performAction(action, context) {
         if (this.canPerform(action, context)) return context.outputs?.action(action);
     }
@@ -25,7 +40,8 @@ export class OutputDeckModule extends DeckModule {
     refresh(context) {
         const state = context.deck.outputs;
         const selected = this.source(context);
-        this.text(this.sourceKey + '-state', this.statusText(state, selected));
+        const availability = this.availability(context);
+        this.text(this.sourceKey + '-state', availability?.label ?? this.statusText(state, selected));
         const panel = document.getElementById(this.panel.id);
         panel.querySelectorAll('[data-output-action]').forEach(button => {
             if (button.dataset.outputModule === this.id || (!button.dataset.outputModule && context.deck.currentOutput === this.id)) {
@@ -41,7 +57,7 @@ export class OutputDeckModule extends DeckModule {
         this.text('output-fps-summary', `${config.fps || '—'} FPS`);
         this.text('output-audio-summary', live?.sample_rate ? `${live.sample_rate / 1000} kHz` : '입력 대기');
         this.text('output-buffer-summary', `${config.buffer_ms ?? '—'} ms`);
-        this.text('output-module-note', this.note(state));
+        this.text('output-module-note', availability?.detail ?? this.note(state));
         this.text('audio-rate', live?.sample_rate ? `${live.sample_rate / 1000} kHz` : '—');
         const peak = Number(live?.audio_peak);
         this.text('audio-peak', Number.isFinite(peak) ? peak > 0 ? `${(20 * Math.log10(peak)).toFixed(1)} dBFS` : '−∞ dBFS' : '—');

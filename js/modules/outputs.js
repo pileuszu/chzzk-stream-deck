@@ -13,28 +13,54 @@ class OutputModuleCards {
     }
     render() { window.deck?.setOutputs(this.state); }
     message(text, error = false) { window.deck?.notify(text, error); }
-    async refresh() {
+    scheduleRefresh() {
         clearTimeout(this.timer);
-        if (this.refreshing || document.hidden) return;
-        this.refreshing = true;
+        if (!document.hidden) this.timer = setTimeout(() => this.refresh(), 3000);
+    }
+    async readStatus(poll) {
         try {
             const reply = await this.api.status();
             if (!reply.ok) throw new Error(reply.error);
+            if (poll && this.poll !== poll) return;
             this.state = reply.data;
+            this.statusError = '';
         } catch (error) {
+            if (poll && this.poll !== poll) return;
             this.state = null;
-            this.message(error.message, true);
-        } finally {
-            this.render();
-            this.refreshing = false;
-            if (!document.hidden) this.timer = setTimeout(() => this.refresh(), 3000);
+            if (this.statusError !== error.message) this.message(error.message, true);
+            this.statusError = error.message;
         }
+    }
+    async refreshDevices() {
+        if (!this.api?.devices || this.deviceRefreshPending || this.state?.supported === false) return;
+        this.deviceRefreshPending = true;
+        this.render();
+        try {
+            const reply = await this.api.devices();
+            if (!reply.ok) throw new Error(reply.error);
+            this.devices = reply.data;
+        } catch (error) { this.message(error.message, true); }
+        finally { this.deviceRefreshPending = false; this.render(); }
+    }
+    async refresh() {
+        clearTimeout(this.timer);
+        if (!this.api || this.poll || this.busy || document.hidden) return;
+        const poll = {};
+        this.poll = poll;
+        await this.readStatus(poll);
+        if (this.poll !== poll) return;
+        this.poll = null;
+        this.render();
+        this.scheduleRefresh();
     }
     action(action) { return this.request('action', action); }
     configure(payload) { return this.request('configure', payload); }
     configureNdi(payload) { return this.request('configureNdi', payload); }
     async request(method, payload) {
         if (this.busy || !this.api) return;
+        clearTimeout(this.timer);
+        // A status request started before the command may resolve after its final status.
+        this.poll = null;
         this.busy = true;
         this.lastError = '';
         this.lastErrorScope = method === 'configureNdi' || /ndi/.test(payload) ? 'ndi' : method === 'configure' || /local/.test(payload) ? 'local' : '';
@@ -47,8 +73,10 @@ class OutputModuleCards {
             return true;
         } catch (error) { this.lastError = error.message; this.message(error.message, true); return false; }
         finally {
-            try { const status = await this.api.status(); if (status.ok) this.state = status.data; } catch {}
-            this.busy = false; this.render();
+            await this.readStatus();
+            this.busy = false;
+            this.render();
+            this.scheduleRefresh();
         }
     }
 }

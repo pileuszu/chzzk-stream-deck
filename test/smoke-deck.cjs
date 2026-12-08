@@ -57,7 +57,8 @@ app.on('browser-window-created', (_event, window) => {
                     assert.equal(state.backDraggable, 'no-drag');
                     assert.ok(state.panelTop - state.headerBottom < 12, 'Redundant module header takes up space');
                     assert.equal(await evaluate(`(() => {
-                        const footer = document.querySelector('[data-deck-view="${page}"] .panel-footer').getBoundingClientRect();
+                        const root = document.querySelector('[data-deck-view="${page}"]');
+                        const footer = (root.querySelector('.capture-output-body > :not([hidden]) .panel-footer') || root.querySelector('.panel-footer')).getBoundingClientRect();
                         return footer.height > 0 && footer.top >= 0 && footer.bottom <= innerHeight;
                     })()`), true);
                 }
@@ -121,8 +122,8 @@ app.on('browser-window-created', (_event, window) => {
             assert.deepEqual(initial.utilities, ['previous', 'next']);
             assert.deepEqual(initial.utilityPositions, [11, 15]);
             assert.equal(initial.statusRemoved, true);
-            assert.deepEqual(initial.modules.filter(Boolean).sort(), ['chat', 'ndi', 'obs']);
-            assert.equal(initial.modules.filter(id => !id).length, 10);
+            assert.deepEqual(initial.modules.filter(Boolean).sort(), ['capture', 'chat']);
+            assert.equal(initial.modules.filter(id => !id).length, 11);
             assert.equal(initial.editBeforePin, true);
             if (initial.status.local.running) { assert.equal(initial.sourceLocked, true); assert.equal(initial.obsEnabled, true); }
             await checkScreen('home');
@@ -136,7 +137,7 @@ app.on('browser-window-created', (_event, window) => {
             })()`);
             assert.deepEqual(geometry, { columns: 5, rows: 3, emptyDisabled: true, view: 'home' });
             // Right-click has no navigation or editing behavior; only the header enables editing.
-            await evaluate(`document.querySelector('[data-module="obs"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }))`);
+            await evaluate(`document.querySelector('[data-module="capture"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }))`);
             assert.equal(await evaluate('window.deck.editing'), false);
             await checkScreen('home');
             const defaultKeyDesign = await checkKeyDesign();
@@ -171,33 +172,34 @@ app.on('browser-window-created', (_event, window) => {
                 await waitFor('!window.deck.reorder.motion.animating && !window.deck.reorder.motion.session');
             };
             const placement = () => evaluate('({ slots: [...window.deck.layout], stored: window.deck.loadLayout(), page: window.deck.pageIndex, count: window.deck.pageCount, dragging: window.deck.reorder.dragging, view: window.deck.view, preview: !!document.querySelector(".drag-preview") })');
+            await evaluate("window.deck.registry.register(new window.TestDeckModule({id:'dragFixture',label:'Fixture'})); window.deck.layout = ['capture','dragFixture','chat',...Array(10).fill(null)]; window.deck.saveLayout()");
             // Real mouse events exercise pointer capture, cancellation and page changes.
-            await pointerStart('[data-module="obs"]'); await pointerDrop('[data-module="ndi"]');
-            assert.deepEqual((await placement()).slots, ['obs', 'ndi', 'chat', ...Array(10).fill(null)]);
-            await evaluate("document.getElementById('edit-deck').click(); document.querySelector('#key-grid [data-module=obs]').click(); document.querySelector('#key-grid [data-index=\"3\"]').click()");
+            await pointerStart('[data-module="capture"]'); await pointerDrop('[data-module="dragFixture"]');
+            assert.deepEqual((await placement()).slots, ['capture', 'dragFixture', 'chat', ...Array(10).fill(null)]);
+            await evaluate("document.getElementById('edit-deck').click(); document.querySelector('#key-grid [data-module=capture]').click(); document.querySelector('#key-grid [data-index=\"3\"]').click()");
             const edit = await evaluate("({editing: window.deck.editing, view: window.deck.view, editorRemoved: !document.getElementById('key-panel'), slots: document.querySelectorAll('#key-grid .deck-key').length})");
             assert.deepEqual(edit, { editing: true, view: 'home', editorRemoved: true, slots: 15 });
-            const anchorBefore = await center('[data-module="ndi"]');
-            await pointerStart('[data-module="obs"]'); await pointerTo('[data-module="ndi"]');
+            const anchorBefore = await center('[data-module="dragFixture"]');
+            await pointerStart('[data-module="capture"]'); await pointerTo('[data-module="dragFixture"]');
             await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
             const motion = await evaluate(`(() => {
                 const m = window.deck.reorder.motion, s = m.session;
                 return { roll: s.roll.value, scale: s.scale.value, lag: Math.hypot(s.x.value-s.targetX,s.y.value-s.targetY),
-                    targetSurface: document.querySelector('#key-grid [data-module=ndi] .key-screen').style.transform,
+                    targetSurface: document.querySelector('#key-grid [data-module=dragFixture] .key-screen').style.transform,
                     slots: [...window.deck.layout] };
             })()`);
             assert.ok(Math.abs(motion.roll) > .1, 'Fast drag should tilt');
             assert.ok(motion.scale > 1, 'Lift should raise the card');
             assert.ok(motion.lag > .05 && motion.lag < 90, 'Elastic follow must stay close to pointer');
             assert.ok(motion.targetSurface.includes('translate3d'));
-            assert.deepEqual(await center('[data-module="ndi"]'), anchorBefore, 'Slot hit boxes must not move');
-            assert.deepEqual(motion.slots, ['obs', 'ndi', 'chat', ...Array(10).fill(null)]);
+            assert.deepEqual(await center('[data-module="dragFixture"]'), anchorBefore, 'Slot hit boxes must not move');
+            assert.deepEqual(motion.slots, ['capture', 'dragFixture', 'chat', ...Array(10).fill(null)]);
             assert.equal(await evaluate('window.deck.grid.hasPointerCapture(window.deck.reorder.drag.pointerId)'), true);
-            assert.equal(await evaluate("document.querySelector('#key-grid [data-module=ndi]').classList.contains('is-drop-target')"), true);
+            assert.equal(await evaluate("document.querySelector('#key-grid [data-module=dragFixture]').classList.contains('is-drop-target')"), true);
             await capture('deck-drag-swap');
             await waitFor('!window.deck.reorder.motion.animating');
             assert.equal(await evaluate('window.deck.reorder.motion.session.roll.value'), 0, 'Held card should settle and sleep');
-            const dropPoint = await pointerTo('[data-module="ndi"]');
+            const dropPoint = await pointerTo('[data-module="dragFixture"]');
             window.webContents.sendInputEvent({ type:'mouseUp', ...dropPoint, button:'left', clickCount:1 });
             await waitFor('!window.deck.reorder.drag');
             const landing = await evaluate('({mode: window.deck.reorder.motion.session?.mode, swap: window.deck.reorder.motion.animations.size})');
@@ -205,19 +207,19 @@ app.on('browser-window-created', (_event, window) => {
             await capture('deck-drag-landing');
             await waitFor('!window.deck.reorder.motion.animating && !window.deck.reorder.motion.session');
             const swapped = await placement();
-            assert.deepEqual(swapped.slots, ['ndi', 'obs', 'chat', ...Array(10).fill(null)]);
+            assert.deepEqual(swapped.slots, ['dragFixture', 'capture', 'chat', ...Array(10).fill(null)]);
             assert.deepEqual(swapped.stored, swapped.slots);
             assert.equal(swapped.view, 'home'); assert.equal(swapped.preview, false);
-            await pointerStart('[data-module="obs"]'); await pointerDrop('[data-index="12"]');
+            await pointerStart('[data-module="capture"]'); await pointerDrop('[data-index="12"]');
             const moved = await placement();
-            assert.deepEqual(moved.slots, ['ndi', null, 'chat', ...Array(9).fill(null), 'obs']);
+            assert.deepEqual(moved.slots, ['dragFixture', null, 'chat', ...Array(9).fill(null), 'capture']);
             assert.deepEqual(moved.stored, moved.slots);
             // Same slot, outside the deck, fixed navigation and Escape cannot alter placement.
-            await pointerStart('[data-module="obs"]'); await pointerDrop('[data-module="obs"]');
-            await pointerStart('[data-module="obs"]'); await pointerDrop({ x: 320, y: 424 });
-            await pointerStart('[data-module="obs"]'); await pointerDrop('#next-page');
+            await pointerStart('[data-module="capture"]'); await pointerDrop('[data-module="capture"]');
+            await pointerStart('[data-module="capture"]'); await pointerDrop({ x: 320, y: 424 });
+            await pointerStart('[data-module="capture"]'); await pointerDrop('#next-page');
             assert.equal((await placement()).count, 1);
-            await pointerStart('[data-module="obs"]'); await pointerTo('[data-module="chat"]');
+            await pointerStart('[data-module="capture"]'); await pointerTo('[data-module="chat"]');
             window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
             window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
             await pointerDrop('[data-module="chat"]');
@@ -234,60 +236,60 @@ app.on('browser-window-created', (_event, window) => {
             assert.equal((await placement()).count, 2);
             assert.equal(await evaluate("document.getElementById('remove-page').hidden"), false);
             await evaluate("document.getElementById('remove-page').click(); document.getElementById('next-page').click(); document.getElementById('previous-page').click()");
-            await pointerStart('[data-module="obs"]'); await pointerTo('#next-page'); await delay(780);
+            await pointerStart('[data-module="capture"]'); await pointerTo('#next-page'); await delay(780);
             assert.equal((await placement()).page, 1);
             assert.equal((await placement()).dragging, true);
             await pointerDrop('[data-index="13"]');
             const crossPage = await placement();
-            assert.equal(crossPage.slots[13], 'obs'); assert.equal(crossPage.slots[12], null);
+            assert.equal(crossPage.slots[13], 'capture'); assert.equal(crossPage.slots[12], null);
             assert.deepEqual(crossPage.stored, crossPage.slots);
             assert.equal(await evaluate("document.getElementById('remove-page').hidden"), true);
             await capture('deck-second-page');
-            await pointerStart('[data-module="obs"]'); await pointerTo('#previous-page'); await delay(780);
+            await pointerStart('[data-module="capture"]'); await pointerTo('#previous-page'); await delay(780);
             assert.equal((await placement()).page, 0);
-            await pointerDrop('[data-module="ndi"]');
+            await pointerDrop('[data-module="dragFixture"]');
             const crossSwap = await placement();
-            assert.equal(crossSwap.slots[0], 'obs'); assert.equal(crossSwap.slots[13], 'ndi');
+            assert.equal(crossSwap.slots[0], 'capture'); assert.equal(crossSwap.slots[13], 'dragFixture');
             assert.equal(new Set(crossSwap.slots.filter(Boolean)).size, 3);
             const keyboard = await evaluate("(() => {\n" +
-                "const key = document.querySelector('#key-grid [data-module=obs]'); key.focus();\n" +
+                "const key = document.querySelector('#key-grid [data-module=capture]'); key.focus();\n" +
                 "const press = name => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: name, bubbles: true}));\n" +
-                "press(' '); press('ArrowRight'); press(' '); const moved = window.deck.layout[1] === 'obs';\n" +
-                "press(' '); press('ArrowDown'); press('Escape'); const cancelled = window.deck.layout[1] === 'obs' && !window.deck.reorder.picked && window.deck.editing;\n" +
+                "press(' '); press('ArrowRight'); press(' '); const moved = window.deck.layout[1] === 'capture';\n" +
+                "press(' '); press('ArrowDown'); press('Escape'); const cancelled = window.deck.layout[1] === 'capture' && !window.deck.reorder.picked && window.deck.editing;\n" +
                 "return {moved, cancelled}; })()");
             assert.deepEqual(keyboard, { moved: true, cancelled: true });
             const slots = await evaluate("(() => {\n" +
-                "const normalized = window.deck.normalizeLayout(['obs','obs','unknown','chat']);\n" +
+                "const normalized = window.deck.normalizeLayout(['capture','capture','unknown','chat']);\n" +
                 "const before = [...window.deck.layout]; window.deck.registry.register(new window.TestDeckModule({id:'futureTest',label:'Future'}));\n" +
                 "const expanded = window.deck.normalizeLayout(before); window.deck.registry.unregister('futureTest');\n" +
-                "window.deck.layout = [...window.deck.defaultLayout]; window.deck.pageIndex = 0; window.deck.saveLayout(); window.deck.toggleEdit();\n" +
+                "window.deck.layout = ['capture','dragFixture','chat',...Array(10).fill(null)]; window.deck.pageIndex = 0; window.deck.saveLayout(); window.deck.toggleEdit();\n" +
                 "return {normalized, newModuleAdded: expanded.includes('futureTest'), previousModulesPreserved: before.every((id,index)=>!id || expanded[index]===id)}; })()");
-            assert.deepEqual(slots.normalized, ['obs', 'ndi', null, 'chat', ...Array(9).fill(null)]);
+            assert.deepEqual(slots.normalized, ['capture', 'dragFixture', null, 'chat', ...Array(9).fill(null)]);
             assert.equal(slots.newModuleAdded, true); assert.equal(slots.previousModulesPreserved, true);
             // Reduced motion bypasses inertia and landing effects.
             window.webContents.debugger.attach('1.3');
             await window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
             await waitFor('window.deck.reorder.motion.reduced');
             await evaluate('window.deck.toggleEdit()');
-            await pointerStart('[data-module="obs"]'); await pointerTo('[data-module="ndi"]');
+            await pointerStart('[data-module="capture"]'); await pointerTo('[data-module="dragFixture"]');
             const reduced = await evaluate('({roll:window.deck.reorder.motion.session.roll.value,scale:window.deck.reorder.motion.session.scale.value})');
             assert.deepEqual(reduced,{roll:0,scale:1});
-            await pointerDrop('[data-module="ndi"]');
+            await pointerDrop('[data-module="dragFixture"]');
             assert.equal((await placement()).preview,false);
             await window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'no-preference'}]});
             await waitFor('!window.deck.reorder.motion.reduced');
             window.webContents.debugger.detach();
             // Interrupt a landing with another drag, then leave placement mode.
-            await pointerStart('[data-module="obs"]');
+            await pointerStart('[data-module="capture"]');
             const rapidPoint = await pointerTo('[data-module="chat"]');
             window.webContents.sendInputEvent({type:'mouseUp',...rapidPoint,button:'left',clickCount:1});
             await waitFor('!window.deck.reorder.drag');
-            await pointerStart('[data-module="obs"]');
+            await pointerStart('[data-module="capture"]');
             assert.equal(await evaluate('document.querySelectorAll(".drag-preview").length'),1);
             await evaluate('window.deck.toggleEdit()');
             assert.equal(await evaluate('window.deck.reorder.motion.session === null && !window.deck.reorder.motion.animating'),true);
             window.webContents.sendInputEvent({type:'mouseUp',...rapidPoint,button:'left',clickCount:1});
-            await evaluate('window.deck.layout=[...window.deck.defaultLayout];window.deck.pageIndex=0;window.deck.saveLayout()');
+            await evaluate("window.deck.registry.unregister('dragFixture');window.deck.layout=window.deck.defaultLayout;window.deck.pageIndex=0;window.deck.saveLayout()");
             const pages = { crossPage, crossSwap, keyboard };
             console.log('DECK_MOTION_OK: spring follow, tilt, stationary hit targets, idle sleep, swap landing, reduced motion and cleanup.');
             const migration = await evaluate(`(() => {
@@ -301,29 +303,29 @@ app.on('browser-window-created', (_event, window) => {
                 extraIds.forEach(id => window.deck.registry.unregister(id));
                 return { migrated, previousMigration, fullSize: full.length, fullCount: full.filter(Boolean).length, uniqueCount: new Set(full.filter(Boolean)).size };
             })()`);
-            const migratedLayout = Array(26).fill(null); migratedLayout[11] = 'obs'; migratedLayout[0] = 'chat'; migratedLayout[13] = 'ndi';
+            const migratedLayout = Array(26).fill(null); migratedLayout[11] = 'capture'; migratedLayout[0] = 'chat';
             assert.deepEqual(migration.migrated, migratedLayout);
-            const previousLayout = Array(26).fill(null); previousLayout[0] = 'obs'; previousLayout[10] = 'chat'; previousLayout[13] = 'ndi';
+            const previousLayout = Array(26).fill(null); previousLayout[10] = 'chat'; previousLayout[13] = 'capture';
             assert.deepEqual(migration.previousMigration, previousLayout);
-            assert.equal(migration.fullSize, 26); assert.equal(migration.fullCount, 15); assert.equal(migration.uniqueCount, 15);
+            assert.equal(migration.fullSize, 26); assert.equal(migration.fullCount, 14); assert.equal(migration.uniqueCount, 14);
             await delay(300); // Allow ordinary clicks after the drag click-suppression interval.
             // Opening modules must never invoke capture/start/stop actions.
-            await evaluate(`window.deckTestAction = window.outputModuleCards.action; window.deckTestInvoked = false; window.outputModuleCards.action = () => { window.deckTestInvoked = true; }; document.querySelector('[data-module="ndi"]').click()`);
-            await checkScreen('ndi', 'output');
+            await evaluate(`window.deckTestAction = window.outputModuleCards.action; window.deckTestInvoked = false; window.outputModuleCards.action = () => { window.deckTestInvoked = true; }; document.querySelector('[data-module="capture"]').click(); document.querySelector('[data-capture-output="ndi"]').click()`);
+            await checkScreen('capture');
             assert.equal(await evaluate(`!document.querySelector('#output-panel [data-output-module="ndi"]').hidden && document.getElementById('local-capture-panel').hidden`), true);
             assert.equal(await evaluate('window.deckTestInvoked'), false);
             await capture('deck-ndi-panel');
             await evaluate(`document.getElementById('back-to-deck').click()`);
-            assert.equal((await checkScreen('home')).focusModule, 'ndi');
-            await evaluate(`document.querySelector('[data-module="obs"]').click()`);
-            await checkScreen('obs');
+            assert.equal((await checkScreen('home')).focusModule, 'capture');
+            await evaluate(`document.querySelector('[data-module="capture"]').click(); document.querySelector('[data-capture-output="obs"]').click()`);
+            await checkScreen('capture');
             assert.equal(await evaluate(`document.getElementById('capture-offset').offsetParent !== null`), true);
             assert.equal(await evaluate('window.deckTestInvoked'), false);
             await capture('deck-audio-panel');
             window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
             window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
             await delay(100);
-            assert.equal((await checkScreen('home')).focusModule, 'obs');
+            assert.equal((await checkScreen('home')).focusModule, 'capture');
             await evaluate(`document.querySelector('[data-module="chat"]').click()`);
             await checkScreen('chat');
             await waitFor('window.app.uiManager.currentModule === "chat" && document.getElementById("chat-font-size").value !== ""');
@@ -342,24 +344,24 @@ app.on('browser-window-created', (_event, window) => {
             assert.equal((await checkScreen('home')).focusModule, 'chat');
 
             const localControls = await evaluate("(async () => {\n" +
-                "const service = window.outputModuleCards, module = window.deck.registry.get('obs');\n" +
+                "const service = window.outputModuleCards, module = window.deck.registry.get('capture').destinations.get('obs');\n" +
                 "const originalAction = service.action, originalConfigure = service.configure, originalState = service.state;\n" +
                 "clearTimeout(service.timer);\n" +
                 "const local = { ...originalState.local, controlAvailable: true, running: true, captureRequested: true, revision: 'fixture-a' };\n" +
-                "service.state = { ...originalState, local }; service.render(); module.loaded = false; module.dirty = false; window.deck.run('obs');\n" +
+                "service.state = { ...originalState, local }; service.render(); window.deck.run('obs');\n" +
                 "const calls = []; service.action = async action => { calls.push(action); return true; };\n" +
                 "service.configure = async payload => { calls.push(payload); local.config = Object.fromEntries(Object.entries(payload.values).map(([k,v]) => [k,String(v)])); local.revision = 'fixture-' + calls.length; service.render(); return true; };\n" +
                 "const fps = document.getElementById('capture-fps'); fps.value = fps.value === '30' ? '60' : '30'; fps.dispatchEvent(new Event('change', { bubbles: true })); const draft = fps.value;\n" +
-                "service.render(); window.deck.goHome(); window.deck.run('obs'); const preserved = fps.value === draft && module.dirty;\n" +
+                "service.render(); window.deck.goHome(); window.deck.run('obs'); const preserved = fps.value === draft && document.getElementById('capture-draft-state').textContent === '미저장 변경';\n" +
                 "await module.save(window.deck.context, false); const savedOnly = calls[0].apply === false && calls[0].values.fps === Number(draft);\n" +
                 "await module.save(window.deck.context, true); const applied = calls[1].apply === true;\n" +
                 "const offset = document.getElementById('capture-offset'); offset.value = '9999'; offset.dispatchEvent(new Event('input', { bubbles: true }));\n" +
                 "const invalidResult = await module.save(window.deck.context, true); const invalidRevealed = invalidResult === false && offset.offsetParent !== null && calls.length === 2;\n" +
-                "module.load(window.deck.context); await module.toggle(window.deck.context, 'stop-local'); const stopped = calls.at(-1) === 'stop-local';\n" +
+                "document.getElementById('capture-reload').click(); await module.toggle(window.deck.context, 'stop-local'); const stopped = calls.at(-1) === 'stop-local';\n" +
                 "local.running = false; local.captureRequested = false; service.render(); fps.value = fps.value === '30' ? '60' : '30'; fps.dispatchEvent(new Event('change', { bubbles: true })); await module.toggle(window.deck.context, 'start-local');\n" +
                 "const savedBeforeStart = calls.at(-2).apply === false && calls.at(-1) === 'start-local';\n" +
                 "service.busy = true; service.render(); const busyLocked = document.getElementById('capture-toggle').disabled && document.getElementById('capture-save').disabled && fps.disabled; service.busy = false;\n" +
-                "service.action = originalAction; service.configure = originalConfigure; service.state = originalState; module.loaded = false; module.dirty = false; service.render(); window.deck.goHome(); service.timer = setTimeout(() => service.refresh(), 3000);\n" +
+                "service.action = originalAction; service.configure = originalConfigure; service.state = originalState; service.render(); window.deck.goHome(); service.timer = setTimeout(() => service.refresh(), 3000);\n" +
                 "return { preserved, savedOnly, applied, invalidRevealed, stopped, savedBeforeStart, busyLocked };\n" +
                 "})()");
             assert.ok(Object.values(localControls).every(Boolean), JSON.stringify(localControls));
@@ -377,7 +379,7 @@ app.on('browser-window-created', (_event, window) => {
             await checkScreen('home'); const compactKeyDesign = await checkKeyDesign(); await capture('deck-compact');
             for (const module of ['obs', 'ndi', 'chat']) {
                 await evaluate(`window.deck.run('${module}')`);
-                await checkScreen(module, module === 'ndi' ? 'output' : module);
+                await checkScreen(module === 'chat' ? 'chat' : 'capture');
             }
             await capture('deck-compact-chat');
 
@@ -390,9 +392,9 @@ app.on('browser-window-created', (_event, window) => {
                 window.workflowActions=[]; window.workflowBase=structuredClone(service.state);
             })()`);
             const localFixture = async patch => evaluate(`(() => {
-                const service=window.outputModuleCards,module=window.deck.registry.get('obs');
+                const service=window.outputModuleCards,module=window.deck.registry.get('capture').destinations.get('obs');
                 service.state={...window.workflowBase,local:{...window.workflowBase.local,...${JSON.stringify(patch)}}};
-                service.render(); module.loaded=false;module.dirty=false;window.deck.run('obs');
+                service.render(); window.deck.run('obs');
                 module.info.close();
             })()`);
             const workflowScreen=()=>evaluate(`(() => {
@@ -427,7 +429,7 @@ app.on('browser-window-created', (_event, window) => {
             assert.equal(delivering.overflow,false);await capture('local-delivering');
             await localFixture({processRunning:true,controlAvailable:true,running:true,healthy:true,streaming:true});
             assert.match((await workflowScreen()).next,/방송 중/);await capture('local-broadcasting');
-            await evaluate(`window.outputModuleCards.state=window.workflowOriginal.state;window.outputModuleCards.action=window.workflowOriginal.action;window.deck.registry.get('obs').loaded=false;window.outputModuleCards.render();window.deck.goHome();`);
+            await evaluate(`window.outputModuleCards.state=window.workflowOriginal.state;window.outputModuleCards.action=window.workflowOriginal.action;window.outputModuleCards.render();window.deck.goHome();`);
             console.log('LOCAL_WORKFLOW_OK: fresh clone, preparation, start action, reconnect, delivery and broadcast states.');
 
             // Every module exposes its main controls and results without tabs.
@@ -435,7 +437,8 @@ app.on('browser-window-created', (_event, window) => {
             for (const module of ['obs', 'ndi', 'chat']) {
                 await evaluate(`window.deck.run('${module}')`);
                 const dimensions = await evaluate(`(() => {
-                    const panel = document.querySelector('[data-deck-view]:not([hidden])');
+                    const page = document.querySelector('[data-deck-view]:not([hidden])');
+                    const panel = page.querySelector('.capture-output-body > :not([hidden])') || page;
                     const body = panel.querySelector('.panel-body');
                     return { bodyHeight: body.clientHeight, contentHeight: body.scrollHeight,
                         footerBottom: panel.querySelector('.panel-footer').getBoundingClientRect().bottom,
@@ -514,7 +517,7 @@ app.on('browser-window-created', (_event, window) => {
             console.log('CHAT_PREVIEW_OK: themes, alignment, counts, nicknames, timed replay, draft isolation and pause.');
 
 
-            await evaluate(`window.deck.goHome(); document.getElementById('edit-deck').click(); document.querySelector('[data-module="obs"]').click()`);
+            await evaluate(`window.deck.goHome(); document.getElementById('edit-deck').click(); document.querySelector('[data-module="capture"]').click()`);
             await checkScreen('home'); await capture('deck-edit-mode');
             await evaluate(`window.deck.goHome(); window.deck.toggleEdit()`);
             // A new independent subclass uses the same key and screen host, without a controller branch.
@@ -548,7 +551,7 @@ app.on('browser-window-created', (_event, window) => {
             assert.equal(lifecycle.tray.isDestroyed(), false);
             await evaluate("window.outputChecks = 0; window.originalOutputApi = window.outputModuleCards.api; window.outputModuleCards.api = { ...window.originalOutputApi, status: async () => { window.outputChecks++; return window.originalOutputApi.status(); } }; void 0;");
             await evaluate('window.deck.goHome();window.deck.toggleEdit()');
-            await pointerStart('[data-module="obs"]');
+            await pointerStart('[data-module="capture"]');
             await evaluate("window.deckWindow.action('close')");
             await delay(150);
             assert.equal(window.isDestroyed(), false); assert.equal(window.isVisible(), false);

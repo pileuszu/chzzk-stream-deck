@@ -16,7 +16,12 @@ int main() {
         accepts("buffer_ms=199\n") ||
         !accepts("buffer_ms=200\naudio_offset_ms=-100\n") ||
         !accepts("output_mode=audio_only\nbuffer_ms=100\naudio_offset_ms=-100\n") ||
-        accepts("output_mode=audio_only\nbuffer_ms=2001\n")) {
+        accepts("output_mode=audio_only\nbuffer_ms=2001\n") ||
+        !accepts("audio_device=default_output\n") ||
+        !accepts("audio_device=output:device-id\n") ||
+        !accepts("audio_device=input:device-b2\n") ||
+        accepts("audio_device=input:\n") ||
+        accepts("audio_device=unknown\n")) {
         std::cerr << "Output settings boundary failed\n"; return 1;
     }
     std::cout << "Audio-only zero holdback and video/OBS limits verified\n";

@@ -14,6 +14,16 @@ inline Tick qpc() noexcept {
 inline void check(HRESULT hr, const char* what) {
     if (FAILED(hr)) { char b[128]; sprintf_s(b, "%s (HRESULT 0x%08lx)", what, static_cast<unsigned long>(hr)); throw std::runtime_error(b); }
 }
+inline std::string utf8(const std::wstring& value) {
+    if (value.empty()) return {};
+    const auto length = static_cast<int>(value.size());
+    const int size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value.data(), length, nullptr, 0, nullptr, nullptr);
+    if (!size) throw std::runtime_error("Cannot encode device name");
+    std::string result(size, '\0');
+    if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value.data(), length, result.data(), size, nullptr, nullptr))
+        throw std::runtime_error("Cannot encode device name");
+    return result;
+}
 template<class T> T symbol(HMODULE dll, const char* name) {
     auto p = GetProcAddress(dll, name);
     if (!p) throw std::runtime_error(std::string("Missing DLL export: ") + name);

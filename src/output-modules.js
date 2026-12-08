@@ -13,12 +13,22 @@ function readJson(file) {
     catch { return null; }
 }
 
+function parseConfig(text) {
+    return Object.fromEntries(text.split(/\r?\n/).map(line => /^\s*(\w+)\s*=(.*)$/.exec(line))
+        .filter(Boolean).map(match => [match[1], match[2].trim()]));
+}
 function readConfig(file) {
-    try {
-        return Object.fromEntries(fs.readFileSync(file, 'utf8').split(/\r?\n/)
-            .map(line => /^\s*(\w+)\s*=(.*)$/.exec(line)).filter(Boolean)
-            .map(match => [match[1], match[2].trim()]));
-    } catch { return {}; }
+    try { return parseConfig(fs.readFileSync(file, 'utf8')); }
+    catch { return {}; }
+}
+
+function localVideoConfig(text) {
+    const config = parseConfig(text);
+    if (config.output_mode !== 'audio_only') return text;
+    const video = text.replace(/^\s*output_mode\s*=.*$/gm, 'output_mode=audio_video');
+    if (Number(config.buffer_ms) >= 200 && Math.abs(Number(config.audio_offset_ms)) <= Number(config.buffer_ms) - 100)
+        return video;
+    return localCapture.updateConfig(video, { buffer_ms: 500, audio_offset_ms: 0 });
 }
 
 function readStatus(file, processRunning, now = Date.now()) {
@@ -76,6 +86,21 @@ class OutputModules {
         return this.pendingStatus;
     }
 
+    async devices() {
+        if (this.platform !== 'win32') return null;
+        const executable = this.executable();
+        if (!executable) throw new Error('장치 목록을 보려면 캡처 엔진을 빌드해 주세요.');
+        try {
+            const { stdout } = await this.execute(executable, ['--list-capture-devices'],
+                { windowsHide: true, timeout: 5000, maxBuffer: 256 * 1024, encoding: 'utf8' });
+            const devices = JSON.parse(stdout);
+            if (!Array.isArray(devices.audio) || !Array.isArray(devices.monitors)) throw new Error('Invalid device list');
+            return devices;
+        } catch {
+            throw new Error('Windows 장치 목록을 읽지 못했습니다. 캡처 엔진을 다시 빌드하거나 장치 연결을 확인해 주세요.');
+        }
+    }
+
     async readState() {
         if (this.platform !== 'win32') return { supported: false, busy: false };
         let names = new Set();
@@ -114,7 +139,7 @@ class OutputModules {
                 recording: bridge.recording, streaming: bridge.streaming, revision: draft.revision,
                 appliedConfigPath: obsConfig,
                 external: path.resolve(path.dirname(obsConfig)).toLowerCase() !== path.resolve(this.root).toLowerCase(),
-                config: Object.fromEntries(draft.text.split(/\r?\n/).map(line => /^\s*(\w+)\s*=(.*)$/.exec(line)).filter(Boolean).map(match => [match[1],match[2].trim()])) }
+                config: parseConfig(localVideoConfig(draft.text)) }
         };
     }
 
@@ -162,7 +187,7 @@ class OutputModules {
                 if (state.ndi.processRunning) return { message: 'NDI 송신기가 이미 실행 중입니다.' };
                 if (!exe) throw new Error('아직 빌드되지 않았습니다. 저장소에서 npm run build:ndi를 실행해 주세요.');
                 await this.runScript('Start-Sender.ps1');
-                return { message: 'NDI 송출을 시작했습니다. 받는 PC에서 A1 Desktop Sync를 선택하세요.' };
+                return { message: 'NDI 시작을 요청했습니다. 소스가 준비되면 수신 앱에서 선택할 수 있습니다.' };
             }
             if (action === 'stop-ndi') {
                 if (!state.ndi.processRunning) return { message: 'NDI 송신기가 중지되어 있습니다.' };
@@ -225,11 +250,15 @@ class OutputModules {
             await this.setupLocal(state);
             state = await this.readState();
         }
-        if (running && !localCapture.snapshot(state.local.configPath).text) {
+        if (running) {
             const recovery = this.configSnapshot(state.local.configPath);
             if (!recovery.text) throw new Error('기본 설정 파일이 없습니다. 앱을 다시 설치한 뒤 재시도해 주세요.');
-            localCapture.atomicWrite(state.local.configPath, recovery.text);
-            state = await this.readState();
+            const video = localVideoConfig(recovery.text);
+            if (recovery.recovered || video !== recovery.text) {
+                const file = video === recovery.text ? state.local.configPath : path.join(state.local.directory, 'local-capture.ini');
+                localCapture.atomicWrite(file, video);
+                state = await this.readState();
+            }
         }
         if (!state.local.processRunning) {
             if (!running) return { message: '캡처가 중지되어 있습니다.' };
@@ -245,7 +274,7 @@ class OutputModules {
         const directory = state.local.directory;
         const reply = await this.control(running ? 'start' : 'stop', state.local.configPath);
         if (running || reply.source_present) await localCapture.waitForCapture(directory, running, state.local.config, { requestId: reply.request_id });
-        return { message: running ? '현재 OBS 장면에 화면과 A1 오디오를 연결했습니다. 방송·녹화는 OBS에서 시작하세요.' : '로컬 캡처를 중지했습니다.' };
+        return { message: running ? '현재 OBS 장면에 선택한 화면과 오디오를 연결했습니다. 방송·녹화는 OBS에서 시작하세요.' : '로컬 캡처를 중지했습니다.' };
     }
 
     async configureNdi(payload) {
@@ -290,7 +319,7 @@ class OutputModules {
         do {
             const state = await this.readState();
             if (state.ndi.running && state.ndi.healthy && state.ndi.output_mode === mode &&
-                (!values || ['width', 'height', 'fps', 'buffer_ms', 'audio_offset_ms'].every(key => Number(state.ndi[key]) === values[key]))) return;
+                (!values || localCapture.matchesCaptureSettings(state.ndi, values))) return;
             if (!state.ndi.processRunning) throw new Error(state.ndi.error || 'NDI 송신기가 종료됐습니다.');
             await new Promise(resolve => setTimeout(resolve, 200));
         } while (Date.now() < deadline);
@@ -316,7 +345,7 @@ class OutputModules {
             const file = path.join(state.local.directory, 'local-capture.ini');
             // Local capture owns a separate config after its first save.
             localCapture.atomicWrite(file + '.bak', current.text);
-            localCapture.atomicWrite(file, localCapture.updateConfig(current.text, values));
+            localCapture.atomicWrite(file, localVideoConfig(localCapture.updateConfig(current.text, values)));
             if (payload.apply) {
                 try {
                     const reply = await this.control('apply', file);

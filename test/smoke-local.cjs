@@ -26,9 +26,9 @@ await evaluate('document.fonts.ready.then(()=>true)');await delay(100);
                 window.workflowActions=[]; window.workflowBase=structuredClone(service.state);
             })()`);
             const localFixture = async patch => evaluate(`(() => {
-                const service=window.outputModuleCards,module=window.deck.registry.get('obs');
+                const service=window.outputModuleCards,module=window.deck.registry.get('capture').destinations.get('obs');
                 service.state={...window.workflowBase,local:{...window.workflowBase.local,...${JSON.stringify(patch)}}};
-                service.render(); module.loaded=false;module.dirty=false;window.deck.run('obs');
+                service.render(); window.deck.run('obs');
                 module.info.close();
             })()`);
             const workflowScreen=()=>evaluate(`(() => {
@@ -97,6 +97,25 @@ await evaluate('document.fonts.ready.then(()=>true)');await delay(100);
                 await localFixture({});
             }
             assert.equal((await workflowScreen()).label,'OBS 열고 연결');
+            const refreshSettings = async (revision, buffer) => evaluate(`(() => {
+                const service = window.outputModuleCards;
+                service.state.local.revision = ${JSON.stringify(revision)};
+                service.state.local.config = { ...service.state.local.config, buffer_ms: ${buffer} };
+                service.render();
+            })()`);
+            await refreshSettings('external-settings', 650);
+            assert.equal(await evaluate("document.getElementById('capture-buffer').value"), '650');
+            await evaluate(`(() => {
+                const input = document.getElementById('capture-buffer');
+                input.value = '700';
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+            })()`);
+            await refreshSettings('external-conflict', 800);
+            assert.equal(await evaluate("document.getElementById('capture-buffer').value"), '700');
+            assert.equal(await evaluate("document.getElementById('capture-save').disabled"), true);
+            assert.equal((await workflowScreen()).disabled, true);
+            await evaluate("document.getElementById('capture-reload').click()");
+            assert.equal(await evaluate("document.getElementById('capture-buffer').value"), '800');
             await evaluate("document.getElementById('capture-toggle').click()");
             assert.deepEqual(await evaluate('window.workflowActions'),['setup-local','start-local']);
             await localFixture({processRunning:true,controlAvailable:false});
@@ -112,9 +131,9 @@ await evaluate('document.fonts.ready.then(()=>true)');await delay(100);
             await localFixture({processRunning:true,controlAvailable:true,running:true,healthy:true,streaming:true});
             assert.match((await workflowScreen()).next,/방송 중/);await capture('local-broadcasting');
             await localFixture({processRunning:true,controlAvailable:true,running:true,healthy:true});
-            const partial=await evaluate("(async()=>{ const service=window.outputModuleCards,module=window.deck.registry.get('obs'), original=service.configure; const fps=document.getElementById('capture-fps');fps.value='60';fps.dispatchEvent(new Event('change',{bubbles:true})); service.configure=async payload=>{ service.state.local.config={...payload.values};service.state.local.revision='saved-but-not-applied';service.lastError='적용 실패';service.lastErrorScope='local';service.state.local.running=false;service.state.local.healthy=false;service.state.local.captureRequested=true;service.render();return false;};await module.save(window.deck.context,true);service.configure=original;const result={revision:module.revision,dirty:module.dirty,label:document.getElementById('capture-toggle').textContent};service.lastError='';return result;})()");
-            assert.equal(partial.revision,'saved-but-not-applied');assert.equal(partial.dirty,false);assert.equal(partial.label,'다시 시도');
-            await evaluate(`window.outputModuleCards.state=window.workflowOriginal.state;window.outputModuleCards.action=window.workflowOriginal.action;window.deck.registry.get('obs').loaded=false;window.outputModuleCards.render();window.deck.goHome();`);
+            const partial=await evaluate("(async()=>{ const service=window.outputModuleCards,module=window.deck.registry.get('capture').destinations.get('obs'), original=service.configure; const fps=document.getElementById('capture-fps');fps.value='60';fps.dispatchEvent(new Event('change',{bubbles:true})); service.configure=async payload=>{ service.state.local.config={...payload.values};service.state.local.revision='saved-but-not-applied';service.lastError='적용 실패';service.lastErrorScope='local';service.state.local.running=false;service.state.local.healthy=false;service.state.local.captureRequested=true;service.render();return false;};await module.save(window.deck.context,true);service.configure=original;const result={status:document.getElementById('capture-draft-state').textContent,label:document.getElementById('capture-toggle').textContent};service.lastError='';return result;})()");
+            assert.equal(partial.status,'저장된 설정');assert.equal(partial.label,'다시 시도');
+            await evaluate(`window.outputModuleCards.state=window.workflowOriginal.state;window.outputModuleCards.action=window.workflowOriginal.action;window.outputModuleCards.render();window.deck.goHome();`);
             console.log('LOCAL_WORKFLOW_OK: fresh clone, preparation, start action, reconnect, delivery and broadcast states.');
 
 assert.deepEqual(errors,[]);

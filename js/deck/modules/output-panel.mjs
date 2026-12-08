@@ -11,16 +11,16 @@ export const panel = {
 <div id="ndi-video-settings">
 <div class="field-grid"><label class="field">해상도<select id="ndi-resolution"><option value="1920x1080">1920 × 1080 · FHD</option><option value="1280x720">1280 × 720 · HD</option><option value="2560x1440">2560 × 1440 · QHD</option><option value="3840x2160">3840 × 2160 · UHD</option><option value="custom">직접 입력</option></select></label><label class="field">프레임 · FPS<input id="ndi-fps" type="number" min="15" max="60" step="1" required></label></div>
 <div id="ndi-custom-size" class="field-grid" hidden><label class="field">가로 · px<input id="ndi-width" type="number" min="320" max="3840" step="2" required></label><label class="field">세로 · px<input id="ndi-height" type="number" min="180" max="2160" step="1" required></label></div>
-<div class="field-grid"><label class="field">화면 번호<input id="ndi-monitor" type="number" min="1" max="16" step="1" required></label><div class="field capture-source"><span>오디오 입력</span><strong>A1 믹스</strong></div></div>
 </div>
+<div class="field-grid"><label class="field">캡처 화면<select id="ndi-monitor" required></select></label><label class="field">오디오 장치<select id="ndi-audio-device" required></select></label></div>
 <div class="field-grid"><label class="field">전송 버퍼 · ms<input id="ndi-buffer" type="number" min="200" max="2000" step="1" required></label><label class="field">오디오 보정 · ms<input id="ndi-offset" type="number" step="0.1" required></label></div>
 <p id="ndi-settings-help" class="compact-help"></p>
 </div>
 <aside class="module-live-card ndi-live-card" aria-label="현재 송출 상태"><strong>현재 송출</strong>
 <div class="ndi-live-line"><span>영상</span><strong id="output-video-summary">—</strong><small id="output-fps-summary">—</small></div>
-<div class="ndi-live-line"><span>A1 스테레오</span><strong id="output-audio-summary">—</strong></div>
+<div class="ndi-live-line"><span>오디오</span><strong id="output-audio-summary">—</strong></div>
 <div class="ndi-live-line"><span>버퍼</span><strong id="output-buffer-summary">—</strong><small id="ndi-buffer-note">화면·소리 함께 대기</small></div>
-<div class="meter-block"><div class="peak-header"><span>A1 오디오 레벨</span><strong id="audio-peak">—</strong></div><div class="audio-meter"><i id="audio-meter-fill"></i></div></div>
+<div class="meter-block"><div class="peak-header"><span>오디오 레벨</span><strong id="audio-peak">—</strong></div><div class="audio-meter"><i id="audio-meter-fill"></i></div></div>
 </aside></div></form>
 <p class="panel-note" id="output-module-note" role="status"></p>
 <div class="ndi-info-row"><button type="button" class="info-trigger" data-info-trigger aria-controls="ndi-info" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v.2"/></svg>연결·진단 정보</button><span id="ndi-receivers">수신기 0</span></div>

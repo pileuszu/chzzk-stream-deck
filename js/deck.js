@@ -6,6 +6,7 @@ const DECK_ROWS = 3;
 const DECK_SLOT_COUNT = DECK_COLUMNS * DECK_ROWS;
 const DECK_MODULE_POSITIONS = Array.from({ length: DECK_SLOT_COUNT }, (_, index) => index).filter(index => index !== 10 && index !== 14);
 const DECK_MODULE_SLOTS = DECK_MODULE_POSITIONS.length;
+const migrateModuleId = id => id === 'obs' || id === 'ndi' ? 'capture' : id;
 export class DeckController {
     constructor(app, registry = createModuleRegistry()) {
         this.app = app;
@@ -15,7 +16,7 @@ export class DeckController {
         this.outputs = null;
         this.currentOutput = 'obs';
         this.view = 'home';
-        this.returnModule = 'obs';
+        this.returnModule = 'capture';
         this.returnSlot = 0;
         this.pageIndex = 0;
         this.editing = false;
@@ -44,7 +45,7 @@ export class DeckController {
         const used = new Set();
         const slotCount = Math.max(DECK_MODULE_SLOTS, Math.ceil(saved.length / DECK_MODULE_SLOTS) * DECK_MODULE_SLOTS);
         const slots = Array.from({ length: slotCount }, (_, index) => {
-            const id = saved[index];
+            const id = migrateModuleId(saved[index]);
             if (!this.registry.hasAssignable(id) || used.has(id)) return null;
             used.add(id);
             return id;
@@ -65,7 +66,8 @@ export class DeckController {
         const slots = Array(pages * DECK_MODULE_SLOTS).fill(null);
         const used = new Set();
         const overflow = [];
-        saved.forEach((id, index) => {
+        saved.forEach((savedId, index) => {
+            const id = migrateModuleId(savedId);
             if (!this.registry.hasAssignable(id) || used.has(id)) return;
             const slot = DECK_MODULE_POSITIONS.indexOf(positions[index % positions.length]);
             if (slot < 0) { overflow.push(id); return; }
@@ -275,7 +277,14 @@ export class DeckController {
         return true;
     }
 
-    run(id) { return this.registry.get(id)?.activate(this.context); }
+    run(id) {
+        const module = this.registry.get(migrateModuleId(id));
+        if (id === 'obs' || id === 'ndi') {
+            if (this.view !== 'capture') module?.activate(this.context);
+            return module?.select(this.context, id);
+        }
+        return module?.activate(this.context);
+    }
 
     copyChatUrl() { return this.registry.get('chat')?.copySource(this.context); }
 

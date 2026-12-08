@@ -8,6 +8,9 @@
 #include <vector>
 
 namespace a1 {
+struct DisplayDevice { std::string label; int width, height; };
+std::vector<DisplayDevice> displayDevices();
+
 struct VideoFrame {
     Tick time{};
     std::vector<uint8_t> pixels; // Rec.709 limited-range packed UYVY

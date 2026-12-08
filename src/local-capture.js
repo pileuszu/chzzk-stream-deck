@@ -3,6 +3,9 @@ const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const KEYS = ['width', 'height', 'fps', 'monitor', 'buffer_ms', 'audio_offset_ms'];
+const CAPTURE_SETTINGS = [...KEYS, 'audio_device'];
+const isAudioDevice = id => typeof id === 'string' && Buffer.byteLength(id) <= 512 &&
+    (['legacy_a1', 'default_output'].includes(id) || /^(?:input|output):[^\x00-\x1f\x7f]+$/.test(id));
 
 function readJson(file) {
     try { return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); } catch { return null; }
@@ -21,9 +24,11 @@ function atomicWrite(file, text) {
 }
 function validateSettings(values, { audioOnly = false } = {}) {
     if (!values || typeof values !== 'object' || Array.isArray(values) ||
-        Object.keys(values).length !== KEYS.length || Object.keys(values).some(key => !KEYS.includes(key))) {
+        KEYS.some(key => !Object.hasOwn(values, key)) || Object.keys(values).some(key => !CAPTURE_SETTINGS.includes(key))) {
         throw new Error('화면·싱크 설정 항목이 올바르지 않습니다.');
     }
+    if (Object.hasOwn(values, 'audio_device') && !isAudioDevice(values.audio_device))
+        throw new Error('Windows 오디오 장치 선택을 확인해 주세요.');
     for (const key of KEYS) {
         if (typeof values[key] !== 'number' || !Number.isFinite(values[key]) ||
             (key !== 'audio_offset_ms' && !Number.isInteger(values[key]))) throw new Error('설정값은 유효한 숫자여야 합니다.');
@@ -38,16 +43,21 @@ function validateSettings(values, { audioOnly = false } = {}) {
     return { ...values };
 }
 function updateConfig(text, values) {
-    const remaining = new Set([...KEYS, 'calibration_verified']);
+    const remaining = new Set([...CAPTURE_SETTINGS.filter(key => Object.hasOwn(values, key)), 'calibration_verified']);
     const next = { ...values, calibration_verified: 'false' };
     const lines = text.split(/\r?\n/).map(line => {
         const match = /^\s*(\w+)\s*=/.exec(line);
-        if (!match || (!KEYS.includes(match[1]) && match[1] !== 'calibration_verified')) return line;
+        if (!match || !Object.hasOwn(next, match[1])) return line;
         remaining.delete(match[1]);
         return match[1] + '=' + next[match[1]];
     });
     for (const key of remaining) lines.push(key + '=' + next[key]);
     return lines.join('\n').replace(/\n*$/, '\n');
+}
+function matchesCaptureSettings(state, values) {
+    return ['width', 'height', 'fps', 'buffer_ms', 'audio_offset_ms']
+        .every(key => Number(state[key]) === Number(values[key])) &&
+        (!values.audio_device || state.audio_device === values.audio_device);
 }
 function readBridge(directory, now = Date.now()) {
     const file = path.join(directory, 'logs', 'deck-control-status.json');
@@ -85,11 +95,11 @@ async function waitForCapture(directory, running, values, { timeout = 5000, requ
         if (requestId && state?.request_id !== requestId) { await pause(100); continue; }
         if (state?.running === running) {
             if (!running) return state;
-            if (state.healthy && ['width', 'height', 'fps', 'buffer_ms', 'audio_offset_ms'].every(key => Number(state[key]) === Number(values[key]))) return state;
+            if (state.healthy && matchesCaptureSettings(state, values)) return state;
         }
         if (state?.running === false && state.error) throw new Error('캡처 시작 실패: ' + state.error);
         await pause(100);
     }
     throw new Error('캡처 상태 확인이 지연되고 있습니다. 연결·진단 정보의 오류를 확인해 주세요.');
 }
-module.exports = { snapshot, atomicWrite, validateSettings, updateConfig, readBridge, sendControl, waitForCapture };
+module.exports = { snapshot, atomicWrite, validateSettings, updateConfig, matchesCaptureSettings, readBridge, sendControl, waitForCapture };

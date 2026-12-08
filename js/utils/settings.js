@@ -1,3 +1,9 @@
+const CHAT_SETTING_FIELDS = {
+    theme: 'theme-select', channelId: 'channel-id', maxMessages: 'max-messages',
+    alignment: 'alignment', fadeTime: 'fade-time', maxNicknameLength: 'max-nickname-length',
+    fontSize: 'font-size', opacity: 'opacity', fadeMask: 'fade-mask'
+};
+
 /** Saved chat state is shared through the server; localStorage is migration/cache only. */
 class SettingsManager {
     constructor() {
@@ -53,25 +59,28 @@ class SettingsManager {
     }
     loadModalSettings(moduleName) {
         if (moduleName !== 'chat') return;
-        const settings = this.settings.chat;
-        const fields = { 'chat-channel-id': settings.channelId, 'chat-max-messages': settings.maxMessages,
-            'chat-alignment': settings.alignment, 'chat-fade-time': settings.fadeTime,
-            'chat-theme-select': settings.theme, 'chat-max-nickname-length': settings.maxNicknameLength,
-            'chat-font-size': settings.fontSize, 'chat-opacity': settings.opacity };
-        for (const [id, value] of Object.entries(fields)) {
-            const element = document.getElementById(id);
-            if (element) element.value = value;
+        for (const [key, id] of Object.entries(CHAT_SETTING_FIELDS)) {
+            const field = document.getElementById('chat-' + id);
+            if (field.type === 'checkbox') field.checked = this.settings.chat[key];
+            else field.value = this.settings.chat[key];
         }
-        document.getElementById('chat-fade-mask').checked = settings.fadeMask;
+    }
+    #readChatSettings() {
+        const fields = Object.fromEntries(Object.entries(CHAT_SETTING_FIELDS).map(([key, id]) => {
+            const field = document.getElementById('chat-' + id);
+            return [key, field.type === 'checkbox' ? field.checked : field.value];
+        }));
+        return StreamDeckConfig.validateSettings(fields, this.settings.chat);
+    }
+    hasChatChanges() {
+        try {
+            const draft = this.#readChatSettings();
+            return Object.keys(CHAT_SETTING_FIELDS).some(key => draft[key] !== this.settings.chat[key]);
+        } catch { return true; }
     }
     async saveModalSettings(moduleName) {
         if (moduleName !== 'chat') return;
-        const value = id => document.getElementById('chat-' + id).value;
-        const settings = StreamDeckConfig.validateSettings({ theme: value('theme-select'), channelId: value('channel-id'),
-            maxMessages: value('max-messages'), alignment: value('alignment'), fadeTime: value('fade-time'),
-            maxNicknameLength: value('max-nickname-length'), fontSize: value('font-size'), opacity: value('opacity'),
-            fadeMask: document.getElementById('chat-fade-mask').checked }, this.settings.chat);
-        const result = await this.request('POST', settings);
+        const result = await this.request('POST', this.#readChatSettings());
         this.adopt(result.settings);
         return result.settings;
     }

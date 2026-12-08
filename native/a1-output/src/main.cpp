@@ -1,7 +1,6 @@
 #include "aligned_capture.hpp"
 #include "config.hpp"
 #include "ndi.hpp"
-#include "voicemeeter.hpp"
 #include <shellapi.h>
 #include <mmsystem.h>
 #include <psapi.h>
@@ -23,6 +22,27 @@ std::string jsonString(const std::string& s) {
     std::string out="\"";
     for(unsigned char c:s) { if(c=='"'||c=='\\') out+='\\'; if(c>=32) out+=char(c); }
     return out+'"';
+}
+int listCaptureDevices() {
+    const auto displays = displayDevices();
+    const auto audio = audioDevices();
+    std::ostringstream out;
+    out << "{\"monitors\":[";
+    for (size_t index = 0; index < displays.size(); ++index) {
+        const auto& display = displays[index];
+        if (index) out << ',';
+        out << "{\"index\":" << index << ",\"label\":" << jsonString(display.label)
+            << ",\"width\":" << display.width << ",\"height\":" << display.height << '}';
+    }
+    out << "],\"audio\":[";
+    for (size_t index = 0; index < audio.size(); ++index) {
+        const auto& device = audio[index];
+        if (index) out << ',';
+        out << "{\"id\":" << jsonString(device.id) << ",\"label\":" << jsonString(device.label)
+            << ",\"flow\":" << jsonString(device.flow) << '}';
+    }
+    std::cout << out.str() << "]}\n";
+    return 0;
 }
 class Tray {
     std::thread thread_;
@@ -108,14 +128,14 @@ int selfTest(const Config& c,int seconds) {
 int captureOnly(const Config& c,int seconds,const fs::path& logs) {
     // Deliberately does not construct Ndi or load its DLL. No network transmission.
     qpc(); // warm QPC frequency initialization before the realtime callback
-    auto vm=std::make_unique<Voicemeeter>(c.vm);
+    auto audio=openAudio(c);
     Desktop desktop(c.width,c.height,c.fps,c.monitor,c.bufferMs,c.videoEnabled);
     Tick start=qpc();uint64_t blocks=0;float peak=0;bool saved=false;
     while(qpc()-start<int64_t(seconds)*second && WaitForSingleObject(stopEvent,0)!=WAIT_OBJECT_0) {
-        if(vm->restartNeeded.exchange(false)) vm->restart();
-        while(auto a=vm->queue.peek()) {
+        audio->pump();
+        while(auto a=audio->queue.peek()) {
             for(int i=0;i<a->count*2;++i) peak=std::max(peak,std::abs(a->samples[size_t(i)]));
-            ++blocks;vm->queue.pop();
+            ++blocks;audio->queue.pop();
         }
         auto frame=desktop.at(qpc());
         if(frame&&!saved) {
@@ -126,8 +146,8 @@ int captureOnly(const Config& c,int seconds,const fs::path& logs) {
     }
     std::ostringstream s;
     s<<"{\"mode\":\"offline_capture_only\",\"ndi_loaded\":false,\"network_sent\":false,\"audio_blocks\":"<<blocks
-     <<",\"audio_peak\":"<<peak<<",\"sample_rate\":"<<vm->sampleRate<<",\"audio_block_samples\":"<<vm->blockSize
-     <<",\"audio_overflows\":"<<vm->overflows<<",\"invalid_audio_blocks\":"<<vm->invalidBlocks
+     <<",\"audio_peak\":"<<peak<<",\"sample_rate\":"<<audio->sampleRate<<",\"audio_block_samples\":"<<audio->blockSize
+     <<",\"audio_overflows\":"<<audio->overflows<<",\"invalid_audio_blocks\":"<<audio->invalidBlocks
      <<",\"video_captures\":"<<desktop.captures<<",\"width\":"<<c.width<<",\"height\":"<<c.height
      <<",\"capture_error\":"<<jsonString(desktop.error())<<"}\n";
     saveStatus(logs/"capture-probe.json",s.str());std::cout<<s.str();
@@ -139,10 +159,11 @@ int main(int argc,char** argv) {
     fs::path settings="sender.ini",logDir="logs";
     int duration=0; bool synthetic=false,trace=false,noTray=false,probeOnly=false,ownsInstance=false;
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--list-capture-devices") return listCaptureDevices();
         for(int i=1;i<argc;++i) {
             std::string arg=argv[i];
             if(arg=="--stop") { Handle h{OpenEventW(EVENT_MODIFY_STATE,FALSE,stopName)}; if(h.h) SetEvent(h); return h.h?0:1; }
-            if(arg=="--help") { std::cout<<"a1-ndi-sender [--config sender.ini] [--duration seconds] [--self-test | --probe-only] [--trace] [--no-tray] [--log-dir logs]\nStop: a1-ndi-sender --stop\n"; return 0; }
+            if(arg=="--help") { std::cout<<"a1-ndi-sender [--config sender.ini] [--duration seconds] [--self-test | --probe-only] [--trace] [--no-tray] [--log-dir logs]\nStop: a1-ndi-sender --stop\nList: a1-ndi-sender --list-capture-devices\n"; return 0; }
             if(arg=="--config"&&i+1<argc) settings=argv[++i];
             else if(arg=="--log-dir"&&i+1<argc) logDir=argv[++i];
             else if(arg=="--duration"&&i+1<argc) { duration=std::stoi(argv[++i]); if(duration<1||duration>86400) throw std::runtime_error("Duration must be 1..86400 seconds"); }
@@ -166,15 +187,15 @@ int main(int argc,char** argv) {
         saveStatus(logDir/"status.json","{\"running\":true,\"healthy\":false,\"state\":\"starting\"}\n");
         Tick started=qpc(),utcBase=unixTime()-started;
         std::shared_ptr<VideoFrame> inFlight; // survives NDI's last asynchronous send
-        AlignedCapture capture(c.vm,c.width,c.height,c.fps,c.monitor,c.bufferMs,c.audioOffsetMs,c.videoEnabled);
-        auto& vm=capture.vm;
+        AlignedCapture capture(c);
+        auto& audio=capture.audio;
         auto& desktop=capture.desktop;
         Ndi ndi(c.ndi,c.name);
         std::unique_ptr<Tray> tray; if(!noTray) tray=std::make_unique<Tray>();
         std::ofstream events;
         if(trace) { events.open(logDir/"frames.csv"); events<<"kind,timecode,submit_qpc,content_qpc,samples,peak\n"; }
-        std::cout<<"NDI source: "<<ndi.sourceName<<"\nA1 post-master, stereo; mode="<<(c.videoEnabled?"audio_video":"audio_only")<<"; holdback="<<c.bufferMs
-                 <<"ms, audio offset="<<c.audioOffsetMs<<"ms\nClock: QPC + recovered VM sample clock; AV offset calibration="
+        std::cout<<"NDI source: "<<ndi.sourceName<<"\nStereo audio; mode="<<(c.videoEnabled?"audio_video":"audio_only")<<"; holdback="<<c.bufferMs
+                 <<"ms, audio offset="<<c.audioOffsetMs<<"ms\nClock: QPC + audio timestamps; AV offset calibration="
                  <<(c.calibrationVerified?"configured":"NOT VERIFIED")<<std::endl;
         Tick nextReport=started+second,lastReport=started;
         uint64_t priorV=0,priorCpu=cpuTime();
@@ -202,24 +223,24 @@ int main(int argc,char** argv) {
                 GetProcessMemoryInfo(GetCurrentProcess(),&pm,sizeof(pm));
                 double cpuPercent=100.0*double(cpu-priorCpu)/double(interval)/GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
                 std::ostringstream s;s<<std::fixed<<std::setprecision(3);
-                bool healthy=vm->lastCallback && now-vm->lastCallback<second && sentA>0 && (!c.videoEnabled || (desktop.error().empty() && sentV>0));
+                bool healthy=audio->lastCallback && now-audio->lastCallback<second && sentA>0 && (!c.videoEnabled || (desktop.error().empty() && sentV>0));
                 s<<"{\n  \"running\":true,\n  \"healthy\":"<<(healthy?"true":"false")<<",\n  \"source\":"<<jsonString(ndi.sourceName)
                  <<",\n  \"output_mode\":"<<jsonString(c.videoEnabled?"audio_video":"audio_only")<<",\"video_enabled\":"<<(c.videoEnabled?"true":"false")
                  <<",\n  \"width\":"<<c.width<<",\"height\":"<<c.height<<",\"fps\":"<<c.fps
-                 <<",\n  \"audio_source\":\"Voicemeeter Main Callback / A1 post-master\",\n  \"sample_rate\":"<<vm->sampleRate
-                 <<",\"audio_block_samples\":"<<vm->blockSize<<",\"audio_peak\":"<<peak
+                 <<",\n  \"audio_device\":"<<jsonString(c.audioDevice)<<",\n  \"sample_rate\":"<<audio->sampleRate
+                 <<",\"audio_block_samples\":"<<audio->blockSize<<",\"audio_peak\":"<<peak
                  <<",\n  \"buffer_ms\":"<<c.bufferMs<<",\"audio_offset_ms\":"<<c.audioOffsetMs
                  <<",\n  \"clock_mode\":\"qpc_and_recovered_audio_sample_clock\",\"calibration_verified\":"<<(c.calibrationVerified?"true":"false")
                  <<",\n  \"video_sent\":"<<sentV<<",\"video_captures\":"<<desktop.captures<<",\"audio_blocks_sent\":"<<sentA<<",\"send_fps\":"<<double(sentV-priorV)*second/double(interval)
                  <<",\n  \"video_repeats\":"<<repeatV<<",\"late_video_drops\":"<<lateV<<",\"late_audio_drops\":"<<lateA
-                 <<",\n  \"audio_queue_blocks\":"<<vm->queue.size()<<",\"video_queue_frames\":"<<desktop.queued()
-                 <<",\"audio_overflows\":"<<vm->overflows<<",\"video_overflows\":"<<desktop.overflows
-                 <<",\"invalid_audio_blocks\":"<<vm->invalidBlocks<<",\"audio_restarts\":"<<vm->restarts
+                 <<",\n  \"audio_queue_blocks\":"<<audio->queue.size()<<",\"video_queue_frames\":"<<desktop.queued()
+                 <<",\"audio_overflows\":"<<audio->overflows<<",\"video_overflows\":"<<desktop.overflows
+                 <<",\"invalid_audio_blocks\":"<<audio->invalidBlocks<<",\"audio_restarts\":"<<audio->restarts
                  <<",\"capture_reconnects\":"<<desktop.reconnects<<",\n  \"receivers\":"<<ndi.connections()
                  <<",\"cpu_percent_machine\":"<<cpuPercent<<",\"working_set_mb\":"<<double(pm.WorkingSetSize)/1048576
                  <<",\n  \"uptime_seconds\":"<<double(now-started)/second<<",\"capture_error\":"<<jsonString(desktop.error())<<"\n}\n";
                 saveStatus(logDir/"status.json",s.str());
-                std::cout<<"fps="<<double(sentV-priorV)*second/double(interval)<<" A1 peak="<<peak<<" queue="<<vm->queue.size()
+                std::cout<<"fps="<<double(sentV-priorV)*second/double(interval)<<" audio peak="<<peak<<" queue="<<audio->queue.size()
                          <<" CPU="<<cpuPercent<<"% memory="<<pm.WorkingSetSize/1048576<<"MB receivers="<<ndi.connections()<<std::endl;
                 if(trace) events.flush();
                 lastReport=now;nextReport=now+second;priorCpu=cpu;priorV=sentV;peak=0;
@@ -227,7 +248,7 @@ int main(int argc,char** argv) {
         }
         ndi.video(nullptr);
         saveStatus(logDir/"status.json","{\"running\":false,\"video_sent\":"+std::to_string(sentV)+",\"audio_blocks_sent\":"+std::to_string(sentA)+"}\n");
-        std::cout<<"Stopped cleanly. Voicemeeter output paths retained."<<std::endl;
+        std::cout<<"Stopped cleanly."<<std::endl;
         return 0;
     } catch(const std::exception& e) {
         std::cerr<<"ERROR: "<<e.what()<<std::endl;

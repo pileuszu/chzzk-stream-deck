@@ -8,6 +8,26 @@
 namespace a1 {
 using Microsoft::WRL::ComPtr;
 namespace {
+template<class Visitor>
+void visitDisplays(Visitor visit) {
+    ComPtr<IDXGIFactory1> factory;
+    check(CreateDXGIFactory1(IID_PPV_ARGS(&factory)), "Enumerate displays");
+    for (UINT a = 0; ; ++a) {
+        ComPtr<IDXGIAdapter1> adapter;
+        const auto adapterResult = factory->EnumAdapters1(a, &adapter);
+        if (adapterResult == DXGI_ERROR_NOT_FOUND) break;
+        check(adapterResult, "Enumerate display adapter");
+        for (UINT o = 0; ; ++o) {
+            ComPtr<IDXGIOutput> output;
+            const auto outputResult = adapter->EnumOutputs(o, &output);
+            if (outputResult == DXGI_ERROR_NOT_FOUND) break;
+            check(outputResult, "Enumerate display output");
+            DXGI_OUTPUT_DESC desc{};
+            check(output->GetDesc(&desc), "Read display output");
+            if (desc.AttachedToDesktop && visit(adapter, output, desc)) return;
+        }
+    }
+}
 // Scale and convert on the GPU, then read back only 2 bytes per output pixel.
 // Each RGBA render-target texel is four raw bytes U,Y0,V,Y1 for a pixel pair.
 const char* shader = R"(
@@ -53,20 +73,13 @@ struct Capture {
     bool acquired = false, haveImage = false;
     Tick imageTime = 0;
     Capture(int w, int h, int monitor): width(w), height(h) {
-        ComPtr<IDXGIFactory1> factory; check(CreateDXGIFactory1(IID_PPV_ARGS(&factory)), "CreateDXGIFactory1");
         ComPtr<IDXGIAdapter1> chosenAdapter; ComPtr<IDXGIOutput> chosenOutput;
         int seen = 0;
-        for (UINT a = 0; !chosenOutput; ++a) {
-            ComPtr<IDXGIAdapter1> adapter;
-            if (factory->EnumAdapters1(a, &adapter) == DXGI_ERROR_NOT_FOUND) break;
-            for (UINT o = 0;; ++o) {
-                ComPtr<IDXGIOutput> output;
-                if (adapter->EnumOutputs(o, &output) == DXGI_ERROR_NOT_FOUND) break;
-                DXGI_OUTPUT_DESC desc{}; output->GetDesc(&desc);
-                if (!desc.AttachedToDesktop) continue;
-                if (seen++ == monitor) { chosenAdapter = adapter; chosenOutput = output; break; }
-            }
-        }
+        visitDisplays([&](const auto& adapter, const auto& output, const auto&) {
+            if (seen++ != monitor) return false;
+            chosenAdapter = adapter; chosenOutput = output;
+            return true;
+        });
         if (!chosenOutput) throw std::runtime_error("Selected monitor is not attached");
         D3D_FEATURE_LEVEL level;
         check(D3D11CreateDevice(chosenAdapter.Get(),D3D_DRIVER_TYPE_UNKNOWN,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
@@ -136,6 +149,20 @@ struct Capture {
     }
 };
 } // namespace
+
+std::vector<DisplayDevice> displayDevices() {
+    std::vector<DisplayDevice> devices;
+    visitDisplays([&](const auto&, const auto&, const auto& desc) {
+        DISPLAY_DEVICEW monitor{};
+        monitor.cb = sizeof(monitor);
+        const auto label = EnumDisplayDevicesW(desc.DeviceName, 0, &monitor, 0) && *monitor.DeviceString
+            ? monitor.DeviceString : desc.DeviceName;
+        const auto& rect = desc.DesktopCoordinates;
+        devices.push_back({utf8(label), int(rect.right-rect.left), int(rect.bottom-rect.top)});
+        return false;
+    });
+    return devices;
+}
 
 Desktop::Desktop(int w,int h,int fps,int monitor,int bufferMs,bool enabled): width_(w),height_(h),fps_(fps),monitor_(monitor),
     limit_(size_t((bufferMs+1000)*fps/1000+4)) { if(enabled) thread_=std::thread(&Desktop::run,this); }

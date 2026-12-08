@@ -2,26 +2,21 @@ import { OutputDeckModule } from './output.mjs';
 import { panel } from './obs-panel.mjs';
 import { localWorkflow } from './local-workflow.mjs';
 import { InfoPopovers } from '../core/info-popovers.mjs';
+import { CaptureSettings } from './capture-settings.mjs';
 
 export class ObsDeckModule extends OutputDeckModule {
     constructor() {
         super({ id: 'obs', label: '로컬 캡처', icon: 'obs', accent: '#8df2bd', tint: '#244537', panel,
             eyebrow: 'LOCAL CAPTURE', description: '화면과 A1 오디오를 이 PC의 OBS에 전달합니다. 설정 변경과 캡처 시작·중지를 관리합니다.' });
         this.sourceKey = 'local';
-        this.dirty = false;
-        this.loaded = false;
     }
     bind(context) {
         this.element = document.getElementById(this.panel.id);
         this.info = new InfoPopovers(this.element, this.listeners.signal);
         this.form = document.getElementById('local-capture-form');
-        this.fields = Object.fromEntries(['resolution', 'width', 'height', 'fps', 'monitor', 'buffer', 'offset'].map(key => [key, document.getElementById('capture-' + key)]));
+        this.settings = new CaptureSettings(this.form, 'capture');
         const edit = () => {
-            if (this.fields.resolution.value !== 'custom') {
-                [this.fields.width.value, this.fields.height.value] = this.fields.resolution.value.split('x');
-            }
-            this.syncFields();
-            this.dirty = JSON.stringify(this.values()) !== this.baseline;
+            this.settings.edit();
             this.refresh(context);
         };
         this.listen(this.form, 'input', edit, context);
@@ -36,45 +31,10 @@ export class ObsDeckModule extends OutputDeckModule {
         this.element.querySelectorAll('[data-local-action]').forEach(button =>
             this.listen(button, 'click', () => this.performAction(button.dataset.localAction, context), context));
     }
-    onEnter(context) {
-        context.deck.currentOutput = this.id;
-        if (!this.loaded || !this.dirty) this.load(context);
-    }
     onLeave() { this.info.close(); }
-    values() {
-        return { width: Number(this.fields.width.value), height: Number(this.fields.height.value),
-            fps: Number(this.fields.fps.value), monitor: Number(this.fields.monitor.value) - 1,
-            buffer_ms: Number(this.fields.buffer.value), audio_offset_ms: Number(this.fields.offset.value) };
-    }
-    syncFields() {
-        const custom = this.fields.resolution.value === 'custom';
-        document.getElementById('capture-custom-size').hidden = !custom;
-        this.fields.width.disabled = !custom;
-        this.fields.height.disabled = !custom;
-        const limit = Math.max(0, Number(this.fields.buffer.value) - 100);
-        this.fields.offset.min = String(-limit); this.fields.offset.max = String(limit);
-    }
     load(context) {
-        const local = this.source(context);
-        if (!local?.revision) return;
-        const config = local.config || {};
-        this.fields.width.value = config.width || 1920;
-        this.fields.height.value = config.height || 1080;
-        const size = this.fields.width.value + 'x' + this.fields.height.value;
-        this.fields.resolution.value = [...this.fields.resolution.options].some(option => option.value === size) ? size : 'custom';
-        const fps = String(config.fps || 30);
-        this.fields.fps.querySelectorAll('[data-custom]').forEach(option => option.remove());
-        if (!['30', '60'].includes(fps)) {
-            const option = new Option(fps + ' FPS', fps); option.dataset.custom = ''; this.fields.fps.add(option);
-        }
-        this.fields.fps.value = fps;
-        this.fields.monitor.value = Number(config.monitor || 0) + 1;
-        this.fields.buffer.value = config.buffer_ms || 500;
-        this.fields.offset.value = config.audio_offset_ms || 0;
-        this.revision = local.revision;
-        this.baseline = JSON.stringify(this.values());
-        this.dirty = false; this.loaded = true;
-        this.syncFields(); this.refresh(context);
+        this.settings.restore(this.source(context));
+        this.refresh(context);
     }
     canPerformOutput(action, state) {
         const local = state.local;
@@ -87,29 +47,24 @@ export class ObsDeckModule extends OutputDeckModule {
         return false;
     }
     async save(context, apply) {
-        if (!this.canSave(context, apply) || !this.form.reportValidity()) return false;
-        const saved = await context.outputs.configure({ values: this.values(), revision: this.revision, apply });
-        const current = this.source(context);
-        // Applying can fail after the settings were saved. Adopt that revision
-        // only when it exactly matches this draft, so Retry is not blocked by
-        // our own successful write and no unsaved edits are discarded.
-        const stored = Object.fromEntries(Object.keys(this.values()).map(key => [key, Number(current?.config?.[key])]));
-        if (saved || JSON.stringify(stored) === JSON.stringify(this.values())) this.load(context);
+        if (!this.canSave(context, apply)) return false;
+        const saved = await this.settings.save(apply, payload => context.outputs.configure(payload), () => this.source(context));
+        this.refresh(context);
         return saved;
     }
     canSave(context, apply = false) {
         const state = context.deck.outputs;
-        return Boolean(this.loaded && state?.supported && !state.processError &&
+        return Boolean(this.settings.isCurrent(state?.local) && state?.supported && !state.processError &&
             !context.outputs?.busy && !state.busy &&
             (!apply || (state.local.running && state.local.controlAvailable && !state.ndi?.processRunning)));
     }
     async toggle(context, action) {
         if (!this.canPerform(action, context)) return;
-        if (action === 'start-local' && this.dirty && !await this.save(context, false)) return;
+        if (action === 'start-local' && this.settings.dirty && !await this.save(context, false)) return;
         return this.performAction(action, context);
     }
     next(context) {
-        const flow = localWorkflow(context.deck.outputs, { dirty: this.dirty, busy: context.outputs?.busy || context.deck.outputs?.busy, error: this.connectionError(context) });
+        const flow = this.workflow(context);
         if (flow.disabled) return;
         if (flow.action === 'start' || flow.action === 'stop') return this.toggle(context, flow.action + '-local');
         if (flow.action === 'prepare') return this.performAction('setup-local', context);
@@ -121,12 +76,21 @@ export class ObsDeckModule extends OutputDeckModule {
     connectionError(context) {
         return context.outputs?.lastErrorScope === 'local' ? context.outputs.lastError : '';
     }
+    workflow(context) {
+        const state = context.deck.outputs;
+        return localWorkflow(state, {
+            dirty: this.settings.dirty, busy: context.outputs?.busy || state?.busy,
+            error: this.connectionError(context), availability: this.availability(context)
+        });
+    }
     refresh(context) {
         if (!this.element) return;
         const state = context.deck.outputs, local = this.source(context);
-        if (!this.loaded && local?.revision) { this.load(context); return; }
+        this.settings.setDevices(context.outputs?.devices ?? null);
+        this.settings.sync(local);
         const running = Boolean(local?.running);
-        const flow = localWorkflow(state, { dirty: this.dirty, busy: context.outputs?.busy || state?.busy, error: this.connectionError(context) });
+        const dirty = this.settings.dirty, conflict = dirty && Boolean(local?.revision) && !this.settings.isCurrent(local);
+        const flow = this.workflow(context);
         if (this.prepared === false && flow.prepared) {
             this.info.close();
             this.element.querySelector('.panel-body').scrollTop = 0;
@@ -139,7 +103,8 @@ export class ObsDeckModule extends OutputDeckModule {
         toggle.textContent = flow.label;
         toggle.classList.toggle('stop-button', flow.action === 'stop');
         const commands = { prepare: 'setup-local', initialize: 'open-obs-setup', start: 'start-local', stop: 'stop-local' };
-        toggle.disabled = flow.disabled || Boolean(commands[flow.action] && !this.canPerform(commands[flow.action], context));
+        toggle.disabled = flow.disabled || (flow.action === 'start' && dirty && !this.canSave(context)) ||
+            Boolean(commands[flow.action] && !this.canPerform(commands[flow.action], context));
         this.element.dataset.stage = flow.setup ? 'setup' : flow.receiving ? 'receiving' : 'ready';
         this.text('capture-next-title', flow.title); this.text('capture-setup-title', flow.title);
         this.text('capture-next-detail', flow.detail); this.text('capture-setup-detail', flow.detail);
@@ -169,18 +134,15 @@ export class ObsDeckModule extends OutputDeckModule {
             const check = document.getElementById('capture-check-' + id);
             check.textContent = (done ? '✓ ' : '○ ') + label + (done ? ' 완료' : ' 필요'); check.dataset.done = Boolean(done);
         }
-        document.getElementById('capture-save').disabled = !this.dirty || !this.canSave(context);
+        document.getElementById('capture-save').disabled = !dirty || !this.canSave(context);
         document.getElementById('capture-apply').hidden = !running;
         document.getElementById('capture-apply').disabled = !this.canSave(context, true);
-        document.getElementById('capture-reload').disabled = Boolean(context.outputs?.busy) || !this.loaded;
-        // Lock fields only during a command, never while ordinary status polling runs.
-        for (const field of Object.values(this.fields)) field.disabled = Boolean(context.outputs?.busy) || !this.loaded;
-        if (!context.outputs?.busy && this.loaded) this.syncFields();
-        const conflict = this.loaded && local?.revision && local.revision !== this.revision;
-        this.text('capture-draft-state', conflict ? '저장값이 변경됨 · 되돌리기로 불러오기' : this.dirty ? '미저장 변경' : '저장된 설정');
+        document.getElementById('capture-reload').disabled = flow.disabled || !local?.revision;
+        this.settings.render(Boolean(state?.supported && !state.processError && !flow.disabled && local?.revision));
+        this.text('capture-draft-state', conflict ? '저장값이 변경됨 · 되돌리기로 불러오기' : dirty ? '미저장 변경' : '저장된 설정');
         this.text('capture-apply-note', running ? '적용하면 캡처가 잠시 재시작됩니다.' : '시작하면 저장된 설정이 적용됩니다.');
         this.text('capture-live-video', running ? local.width + ' × ' + local.height + ' · ' + local.fps + ' FPS' : '캡처가 중지되어 있습니다.');
-        this.text('capture-live-audio', running ? 'A1 스테레오 · ' + (local.sample_rate / 1000) + ' kHz' : '시작하면 화면과 소리가 함께 들어옵니다.');
+        this.text('capture-live-audio', running ? '스테레오 · ' + (local.sample_rate / 1000) + ' kHz' : '시작하면 화면과 소리가 함께 들어옵니다.');
         this.text('capture-live-fps', running ? Number(local.send_fps || 0).toFixed(1) + ' FPS / ' + (local.late_video_drops || 0) : '—');
         this.text('capture-live-sync', running ? local.buffer_ms + ' ms / ' + local.audio_offset_ms + ' ms' : '—');
         const peak = running ? Number(local.audio_peak) : NaN;

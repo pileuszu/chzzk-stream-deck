@@ -8,14 +8,13 @@ import { OutputDeckModule } from '../js/deck/modules/output.mjs';
 test('registry requires the shared base and prevents duplicate ids and physical slots', () => {
     const registry = createModuleRegistry();
     assert.ok(registry.all.every(module => module instanceof DeckModule));
-    assert.ok(registry.get('obs') instanceof OutputDeckModule);
-    assert.ok(registry.get('ndi') instanceof OutputDeckModule);
-    assert.deepEqual(registry.assignable.map(module => module.id), ['obs', 'ndi', 'chat']);
+    assert.ok([...registry.get('capture').destinations.values()].every(module => module instanceof OutputDeckModule));
+    assert.deepEqual(registry.assignable.map(module => module.id), ['capture', 'chat']);
     assert.equal(registry.fixedAt(11).id, 'previous-page');
     assert.equal(registry.fixedAt(15).id, 'next-page');
     assert.equal(registry.fixedAt(13), undefined);
     assert.throws(() => registry.register({ id: 'plain' }), /extend DeckModule/);
-    assert.throws(() => registry.register(new DeckModule({ id: 'obs', label: 'Duplicate' })), /Duplicate/);
+    assert.throws(() => registry.register(new DeckModule({ id: 'capture', label: 'Duplicate' })), /Duplicate/);
     assert.throws(() => registry.register(new DeckModule({ id: 'bad', label: 'Bad', fixedSlot: 13, assignable: false })), /11 and 15/);
     assert.throws(() => registry.register(new DeckModule({ id: 'second', label: 'Second', fixedSlot: 11, assignable: false })), /Duplicate fixed/);
 });
@@ -40,7 +39,8 @@ test('a subclass supplies state and lifecycle while the base owns activation/err
 
 test('output modules share guards and dispatch only their own permitted actions', () => {
     const registry = createModuleRegistry();
-    const obs = registry.get('obs'), ndi = registry.get('ndi');
+    const { destinations } = registry.get('capture');
+    const obs = destinations.get('obs'), ndi = destinations.get('ndi');
     const calls = [];
     const context = { deck: { outputs: { supported: true, local: { installed: true, registered: true, running: true }, ndi: { built: true, processRunning: false } } }, outputs: { busy: false, action: action => calls.push(action) } };
     ndi.performAction('start-ndi', context);

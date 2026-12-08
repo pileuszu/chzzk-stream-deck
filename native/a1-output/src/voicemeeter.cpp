@@ -32,15 +32,16 @@ Voicemeeter::~Voicemeeter() {
     if (registered_) { stop_(); unregister_(); }
     if (logged_) logout_();
 }
-void Voicemeeter::restart() {
-    stop_(); clock_.reset(); ++generation_;
+void Voicemeeter::pump() {
+    if (!restartNeeded.exchange(false)) return;
+    stop_(); clock_.reset();
     if (start_() != 0) throw std::runtime_error("Cannot restart Voicemeeter capture");
     restartNeeded = false;
     ++restarts;
 }
 long __stdcall Voicemeeter::callback(void* ctx, long command, void* data, long) noexcept {
     auto& self = *static_cast<Voicemeeter*>(ctx);
-    if (command == VBVMR_CBCOMMAND_STARTING) { self.clock_.reset(); ++self.generation_; return 0; }
+    if (command == VBVMR_CBCOMMAND_STARTING) { self.clock_.reset(); return 0; }
     if (command == VBVMR_CBCOMMAND_CHANGE || command == VBVMR_CBCOMMAND_ENDING) {
         self.restartNeeded = true; return 0;
     }
@@ -62,7 +63,7 @@ long __stdcall Voicemeeter::callback(void* ctx, long command, void* data, long) 
     self.lastCallback = observed; self.sampleRate = b->audiobuffer_sr; self.blockSize = n; ++self.callbacks;
     auto out = self.queue.beginWrite();
     if (!out) { ++self.overflows; return 0; }
-    out->time = stamp; out->count = n; out->rate = b->audiobuffer_sr; out->generation = self.generation_;
+    out->time = stamp; out->count = n; out->rate = b->audiobuffer_sr;
     std::memcpy(out->samples.data(), b->audiobuffer_r[self.busBase_], size_t(n) * sizeof(float));
     std::memcpy(out->samples.data() + n, b->audiobuffer_r[self.busBase_+1], size_t(n) * sizeof(float));
     self.queue.commitWrite();

@@ -75,6 +75,21 @@ test('NDI start and stop use fixed arguments and accept the OBS-build executable
     assert.deepEqual(calls[1][1], ['--stop']);
 });
 
+test('lists Windows capture devices through a fixed native command without starting capture', async t => {
+    const devices = {
+        monitors: [{ index: 0, label: '모니터', width: 1920, height: 1080 }],
+        audio: [{ id: 'input:device-b2', label: 'Voicemeeter B2', flow: 'input' }]
+    };
+    const f = fixture(t, [], async (file, args, options) => {
+        assert.equal(file, path.join(f.root, 'build-obs/Release/a1-ndi-sender.exe'));
+        assert.deepEqual(args, ['--list-capture-devices']);
+        assert.equal(options.encoding, 'utf8');
+        return { stdout: JSON.stringify(devices) };
+    });
+    assert.deepEqual(await f.controller.devices(), devices);
+    assert.equal((await f.controller.status()).ndi.processRunning, false);
+});
+
 test('NDI mode saves preserve timing, video settings and local capture; stale or invalid edits fail', async t => {
     const calls = [], f = fixture(t, [], async (...args) => calls.push(args));
     const file = path.join(f.root, 'sender.ini');
@@ -268,7 +283,8 @@ test('local OBS transport handles fragmented replies and disconnects without han
 
 test('local settings reject invalid fields, ranges and unsafe offsets', () => {
     for (const change of [{ width: 1921 }, { fps: 120 }, { monitor: -1 }, { buffer_ms: 100 },
-        { audio_offset_ms: 401 }, { fps: '30' }, { width: NaN }, { command: 'anything' }])
+        { audio_offset_ms: 401 }, { fps: '30' }, { width: NaN }, { command: 'anything' },
+        { audio_device: 'input:b2\noutput_mode=audio_only' }])
         assert.throws(() => localCapture.validateSettings({ ...values, ...change }));
     assert.deepEqual(localCapture.validateSettings({ ...values, audio_offset_ms: -400 }), { ...values, audio_offset_ms: -400 });
 });
@@ -278,16 +294,28 @@ test('saving local config preserves NDI and rejects stale drafts', async t => {
     const original = '# custom comment\n' + fs.readFileSync(path.join(f.root, 'sender.ini'), 'utf8') + 'name=My NDI\nvoicemeeter_dll=C:\\VM\\Remote.dll\ncalibration_verified=true\n';
     f.write(path.join(f.root, 'sender.ini'), original);
     const state = await f.controller.status();
-    await f.controller.configure({ values: { ...values, fps: 60 }, revision: state.local.revision, apply: false });
+    await f.controller.configure({ values: { ...values, fps: 60, audio_device: 'input:device-b2' }, revision: state.local.revision, apply: false });
     assert.equal(fs.readFileSync(path.join(f.root, 'sender.ini'), 'utf8'), original);
     const result = await f.controller.status();
     assert.equal(result.local.config.fps, '60');
+    assert.equal(result.local.config.audio_device, 'input:device-b2');
     assert.equal(result.local.config.calibration_verified, 'false');
     assert.equal(result.local.config.name, 'My NDI');
     assert.equal(result.local.config.voicemeeter_dll, 'C:\\VM\\Remote.dll');
     assert.equal(fs.readFileSync(path.join(f.root, 'local-capture.ini.bak'), 'utf8'), original);
     assert.equal(fs.existsSync(path.join(f.root, 'logs/deck-control-command.json')), false);
     await assert.rejects(f.controller.configure({ values, revision: state.local.revision, apply: false }), /다른 곳에서/);
+});
+test('an audio-only NDI configuration does not make the OBS input settings invalid', async t => {
+    const f = fixture(t);
+    const original = 'output_mode=audio_only\nbuffer_ms=0\naudio_offset_ms=0\naudio_device=default_output\n';
+    f.write(path.join(f.root, 'sender.ini'), original);
+    const state = await f.controller.status();
+    assert.equal(state.ndi.config.buffer_ms, '0');
+    assert.equal(state.local.config.buffer_ms, '500');
+    await f.controller.configure({ values: { ...values, audio_device: 'default_output' }, revision: state.local.revision, apply: false });
+    assert.equal((await f.controller.status()).local.config.output_mode, 'audio_video');
+    assert.equal(fs.readFileSync(path.join(f.root, 'sender.ini'), 'utf8'), original);
 });
 test('apply requires live control before any write; unknown process state cannot mutate config', async t => {
     const f = fixture(t, ['obs64.exe']);

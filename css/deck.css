@@ -117,6 +117,20 @@ button svg { pointer-events: none; }
 .is-panel-open .screen-bed { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: 5px; border-radius: 18px; }
 .module-screen { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; border: 1px solid #dce1e8; border-radius: 12px; background: #fafbfd; user-select: text; }
 .module-screen > form { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.capture-destinations { display: flex; align-items: center; gap: 8px; padding: 3px 10px; border-bottom: 1px solid #dce1e8; }
+.capture-destination-picker { display: flex; gap: 4px; }
+.capture-destination-picker button { padding: 4px 10px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: #465367; font: inherit; font-size: 11px; font-weight: 650; cursor: pointer; }
+.capture-destination-picker [aria-pressed="true"] { border-color: #ccd5df; background: #e8edf3; color: #253549; }
+#capture-active-output { flex: 1; color: #385e45; font-size: 11px; }
+.capture-output-body { display: flex; flex: 1; min-height: 0; }
+.capture-output-body > .module-screen { border: 0; border-radius: 0; }
+.capture-panel .ndi-workspace .panel-body { padding-block: 4px; }
+.capture-panel .ndi-settings-workspace .field { margin-bottom: 4px; }
+.capture-panel .ndi-mode-hint { margin-bottom: 2px; }
+.capture-panel .local-capture-panel .panel-body { padding-block: 6px; }
+.capture-panel .capture-journey { padding-block: 5px; }
+.capture-panel .capture-checklist { padding-block: 6px; margin-block: 6px; gap: 5px; }
+.capture-panel .capture-controls .field input, .capture-panel .capture-controls .field select { height: 26px; }
 .panel-body { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px; scrollbar-width: thin; scrollbar-color: #bdc7d7 #edf1f6; }
 .panel-body::-webkit-scrollbar { width: 6px; }
 .panel-body::-webkit-scrollbar-thumb { background: #bdc7d7; border-radius: 4px; }

@@ -9,7 +9,7 @@
 
 OBS_DECLARE_MODULE()
 MODULE_EXPORT const char* obs_module_description(void) {
-    return "Local desktop and Voicemeeter A1 source using a shared AV timeline. No NDI transport.";
+    return "Local desktop and Windows audio source using a shared AV timeline. No NDI transport.";
 }
 MODULE_EXPORT const char* obs_module_name(void) { return "A1 Desktop Sync Local"; }
 
@@ -117,11 +117,10 @@ class LocalSource {
             obsOffset_=int64_t(os_gettime_ns())-qpc()*100+int64_t(config_.bufferMs)*1000000;
             if(testPattern_) synthetic(status);
             else {
-                AlignedCapture capture(config_.vm,config_.width,config_.height,config_.fps,
-                                       config_.monitor,config_.bufferMs,config_.audioOffsetMs);
+                AlignedCapture capture(config_);
                 Tick started=qpc(),nextReport=started+second,lastReport=started;
                 uint64_t priorVideo=0;
-                blog(LOG_INFO,"[A1 Local] Started %dx%d %dfps, A1 post-master, buffer=%dms, offset=%.3fms. This source does not use NDI.",
+                blog(LOG_INFO,"[A1 Local] Started %dx%d %dfps, stereo, buffer=%dms, offset=%.3fms. This source does not use NDI.",
                      config_.width,config_.height,config_.fps,config_.bufferMs,config_.audioOffsetMs);
                 while(WaitForSingleObject(stop_.value,0)!=WAIT_OBJECT_0) {
                     Tick now=qpc();
@@ -130,21 +129,21 @@ class LocalSource {
                         [this](const std::shared_ptr<VideoFrame>& p,Tick t){outputVideo(p,t);});
                     if(!worked) WaitForSingleObject(stop_.value,1);
                     if(now>=nextReport) {
-                        bool healthy=capture.vm->lastCallback && now-capture.vm->lastCallback<second &&
+                        bool healthy=capture.audio->lastCallback && now-capture.audio->lastCallback<second &&
                                      capture.desktop.error().empty() && capture.videoSent>0;
                         std::ostringstream s;s<<std::fixed<<std::setprecision(3);
                         s<<"{\"running\":true,\"healthy\":"<<(healthy?"true":"false")
                          <<",\"backend\":\"obs_direct\",\"uses_ndi\":false,\"network_sent\":false"
                          <<",\"width\":"<<config_.width<<",\"height\":"<<config_.height<<",\"fps\":"<<config_.fps
-                         <<",\"sample_rate\":"<<capture.vm->sampleRate<<",\"audio_peak\":"<<capture.peak
+                         <<",\"audio_device\":"<<jsonText(config_.audioDevice)<<",\"sample_rate\":"<<capture.audio->sampleRate<<",\"audio_peak\":"<<capture.peak
                          <<",\"buffer_ms\":"<<config_.bufferMs<<",\"audio_offset_ms\":"<<config_.audioOffsetMs
                          <<",\"calibration_verified\":"<<(config_.calibrationVerified?"true":"false")
                          <<",\"video_frames\":"<<capture.videoSent<<",\"audio_blocks\":"<<capture.audioSent
                          <<",\"send_fps\":"<<double(capture.videoSent-priorVideo)*second/double(now-lastReport)
                          <<",\"late_video_drops\":"<<capture.lateVideo<<",\"late_audio_drops\":"<<capture.lateAudio
-                         <<",\"video_overflows\":"<<capture.desktop.overflows<<",\"audio_overflows\":"<<capture.vm->overflows
-                         <<",\"video_queue_frames\":"<<capture.desktop.queued()<<",\"audio_queue_blocks\":"<<capture.vm->queue.size()
-                         <<",\"capture_reconnects\":"<<capture.desktop.reconnects<<",\"audio_restarts\":"<<capture.vm->restarts
+                         <<",\"video_overflows\":"<<capture.desktop.overflows<<",\"audio_overflows\":"<<capture.audio->overflows
+                         <<",\"video_queue_frames\":"<<capture.desktop.queued()<<",\"audio_queue_blocks\":"<<capture.audio->queue.size()
+                         <<",\"capture_reconnects\":"<<capture.desktop.reconnects<<",\"audio_restarts\":"<<capture.audio->restarts
                          <<",\"uptime_seconds\":"<<double(now-started)/second
                          <<",\"capture_error\":"<<jsonText(capture.desktop.error())<<"}";
                         writeStatus(status,s.str());capture.peak=0;priorVideo=capture.videoSent;
@@ -153,7 +152,7 @@ class LocalSource {
                 }
             }
             writeStatus(status,"{\"running\":false,\"backend\":\"obs_direct\"}");
-            blog(LOG_INFO,"[A1 Local] Stopped. A1 output preserved.");
+            blog(LOG_INFO,"[A1 Local] Capture stopped.");
         } catch(const std::exception& e) {
             blog(LOG_ERROR,"[A1 Local] %s",e.what());
             writeStatus(status,"{\"running\":false,\"error\":"+jsonText(e.what())+"}");
@@ -204,7 +203,7 @@ obs_properties_t* properties(void*) {
     auto p=obs_properties_create();obs_properties_set_flags(p,OBS_PROPERTIES_DEFER_UPDATE);
     obs_properties_add_path(p,"config_path","Sender configuration (sender.ini)",OBS_PATH_FILE,"INI files (*.ini)",nullptr);
     obs_properties_add_bool(p,"test_pattern","Diagnostic flash and tone (replaces live capture)");
-    obs_properties_add_text(p,"help","Captures A1 post-master + desktop with the sender's shared buffer. Stop start.bat's sender before using this source. Audio monitoring should remain off. Apply properties to restart after editing sender.ini. Status: logs/obs-status.json",OBS_TEXT_INFO);
+    obs_properties_add_text(p,"help","Captures the selected Windows audio device and desktop. Stop start.bat's sender before using this source. Audio monitoring should remain off. Apply properties to restart after editing sender.ini. Status: logs/obs-status.json",OBS_TEXT_INFO);
     return p;
 }
 } // namespace
